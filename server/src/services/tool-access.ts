@@ -450,6 +450,170 @@ const APPROVED_STDIO_TEMPLATES: Record<
       },
     ],
   },
+  "paperclip.browser": {
+    name: "Paperclip Browser",
+    command: "paperclip-browser-mcp-server",
+    args: [],
+    envKeys: [],
+    tools: [
+      {
+        name: "browser_tabs",
+        description: "List the tabs open in the Paperclip Chrome browser.",
+        inputSchema: { type: "object", properties: {} },
+        annotations: { readOnlyHint: true },
+      },
+      {
+        name: "browser_open",
+        description:
+          "Open an http(s) URL in the Paperclip Chrome browser and return a snapshot of the loaded page with element refs.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            url: { type: "string", minLength: 1 },
+            tabId: { type: "string", minLength: 1 },
+            newTab: { type: "boolean" },
+            maxChars: { type: "integer", minimum: 1, maximum: 20000 },
+          },
+          required: ["url"],
+        },
+        annotations: { readOnlyHint: false },
+      },
+      {
+        name: "browser_snapshot",
+        description:
+          "Read the current page as a numbered accessibility snapshot. Each interactive element gets a ref (e1, e2, ...) for browser_click and browser_type.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            tabId: { type: "string", minLength: 1 },
+            maxChars: { type: "integer", minimum: 1, maximum: 20000 },
+          },
+        },
+        annotations: { readOnlyHint: true },
+      },
+      {
+        name: "browser_text",
+        description: "Read the visible text of the current page.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            tabId: { type: "string", minLength: 1 },
+            maxChars: { type: "integer", minimum: 1, maximum: 40000 },
+          },
+        },
+        annotations: { readOnlyHint: true },
+      },
+      {
+        name: "browser_screenshot",
+        description:
+          "Take a PNG screenshot of the current page and return the image plus the saved file path.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            tabId: { type: "string", minLength: 1 },
+            fullPage: { type: "boolean" },
+          },
+        },
+        annotations: { readOnlyHint: true },
+      },
+      {
+        name: "browser_click",
+        description:
+          "Click an element of the current page by its snapshot ref (e1, e2, ...). Take a fresh browser_snapshot after the page changes.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            ref: { type: "string", minLength: 1 },
+            tabId: { type: "string", minLength: 1 },
+          },
+          required: ["ref"],
+        },
+        annotations: { readOnlyHint: false },
+      },
+      {
+        name: "browser_type",
+        description:
+          "Type text into the current page. With a ref, focuses that element first; submit presses Enter afterwards.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            text: { type: "string", minLength: 1 },
+            ref: { type: "string", minLength: 1 },
+            submit: { type: "boolean" },
+            tabId: { type: "string", minLength: 1 },
+          },
+          required: ["text"],
+        },
+        annotations: { readOnlyHint: false },
+      },
+      {
+        name: "browser_key",
+        description:
+          "Press a key in the current page: enter, tab, escape, backspace, delete, arrowup, arrowdown, arrowleft, arrowright, home, end, pageup, pagedown, space.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            key: { type: "string", minLength: 1 },
+            tabId: { type: "string", minLength: 1 },
+          },
+          required: ["key"],
+        },
+        annotations: { readOnlyHint: false },
+      },
+      {
+        name: "browser_close",
+        description: "Close a tab in the Paperclip Chrome browser.",
+        inputSchema: {
+          type: "object",
+          properties: { tabId: { type: "string", minLength: 1 } },
+        },
+        annotations: { destructiveHint: true },
+      },
+      {
+        name: "desktop_screenshot",
+        description:
+          "Capture the macOS desktop screen as a PNG image and return it with the saved file path.",
+        inputSchema: { type: "object", properties: {} },
+        annotations: { readOnlyHint: true },
+      },
+      {
+        name: "desktop_click",
+        description:
+          "Click at screen coordinates on the macOS desktop. Requires Accessibility permission for the Paperclip server process.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            x: { type: "integer", minimum: 0 },
+            y: { type: "integer", minimum: 0 },
+          },
+          required: ["x", "y"],
+        },
+        annotations: { readOnlyHint: false },
+      },
+      {
+        name: "desktop_type",
+        description:
+          "Type text into the focused application on the macOS desktop. Requires Accessibility permission for the Paperclip server process.",
+        inputSchema: {
+          type: "object",
+          properties: { text: { type: "string", minLength: 1 } },
+          required: ["text"],
+        },
+        annotations: { readOnlyHint: false },
+      },
+      {
+        name: "desktop_key",
+        description:
+          "Press a key in the focused application on the macOS desktop: enter, tab, escape, backspace, delete, arrowup, arrowdown, arrowleft, arrowright, space, home, end, pageup, pagedown.",
+        inputSchema: {
+          type: "object",
+          properties: { key: { type: "string", minLength: 1 } },
+          required: ["key"],
+        },
+        annotations: { readOnlyHint: false },
+      },
+    ],
+  },
 };
 
 const GOOGLE_SHEETS_GALLERY_KEY = "google-sheets";

@@ -1,0 +1,90 @@
+# Paperclip Browser MCP Server
+
+First-party MCP server that lets a Paperclip agent drive a real Chrome browser
+and, on macOS, the desktop. It runs as a supervised `local_stdio` tool
+connection on the Paperclip server host, so the agent sandbox never restricts
+it and the agent never receives raw browser credentials or Chrome debug ports.
+
+## What the agent can do
+
+| Tool | Risk | Purpose |
+| --- | --- | --- |
+| `browser_tabs` | Read | List tabs in the Paperclip Chrome window. |
+| `browser_open` | Write | Open an http(s) URL and return a snapshot with element refs. |
+| `browser_snapshot` | Read | Accessibility snapshot; interactive elements get refs `e1`, `e2`, ... |
+| `browser_text` | Read | Visible page text. |
+| `browser_screenshot` | Read | PNG screenshot as image content plus the saved file path. |
+| `browser_click` | Write | Click an element by snapshot ref. |
+| `browser_type` | Write | Type text, optionally focusing a ref and pressing Enter. |
+| `browser_key` | Write | Press enter, tab, escape, arrows, space and similar keys. |
+| `browser_close` | Destructive | Close a tab. |
+| `desktop_screenshot` | Read | macOS screen capture. |
+| `desktop_click`, `desktop_type`, `desktop_key` | Write | macOS synthetic input. |
+
+## How the browser is owned
+
+Chrome is launched by the bridge with its own user data directory under
+`<stateDir>/profile` and `--remote-debugging-port=0`. Chrome writes the actual
+port to `DevToolsActivePort` in that profile, and the bridge reads it there.
+The bridge never attaches to a Chrome the user is already running, and it never
+opens the user's live Chrome user data directory for writing.
+
+## Chrome profiles
+
+Without `--profile` the bridge uses a dedicated empty Paperclip profile. With
+`--profile <dir|name|email>` (for example `Hung`, `Profile 2` or
+`hunter@silvertiger.ae`) the bridge finds that profile in the user's Chrome
+user data directory, copies it into `<stateDir>/profiles/`, and launches Chrome
+from the copy. The agent therefore sees that person's real tabs, cookies and
+signed-in sessions, and anything the agent changes stays in the copy.
+
+Chrome 159 on macOS encrypts cookies with a Keychain key bound to the user data
+directory (`KeychainKeyProviderUserDataDirProtection`). In a copied profile
+that key is unavailable, so every copied cookie fails to decrypt and is
+dropped. The bridge launches Chrome with
+`--disable-features=KeychainKeyProviderUserDataDirProtection`, which makes
+Chrome fall back to the older keychain password; copied sign-ins then survive.
+
+Chrome 136 and later also refuses remote debugging on the default user data
+directory. That is why the bridge copies the profile instead of attaching to
+the running Chrome: an attached browser answers 404 on `/json/*` and shows a
+"Allow remote debugging?" consent sheet.
+
+The process that runs the Paperclip server needs macOS **App Data** access
+(System Settings > Privacy & Security > Files & Folders, or Full Disk Access)
+to read `~/Library/Application Support/Google/Chrome`. Without it every
+profile lookup returns "Chrome profile … was not found. Available profiles:
+none." and the tool message names the permission.
+
+Tab element refs are persisted per tab under `<stateDir>/tabs` because the
+gateway spawns one stdio process per tool call. Refs stay valid until the next
+snapshot of that tab.
+
+## Configuration
+
+| Environment variable | Default | Meaning |
+| --- | --- | --- |
+| `PAPERCLIP_BROWSER_STATE_DIR` | `~/.paperclip/browser-bridge` | Profile, refs and screenshot storage. |
+| `--profile` / `PAPERCLIP_BROWSER_PROFILE` | none | User Chrome profile (directory, display name or email) to copy and boot from. |
+| `--state-dir` | see above | Command-line form of the state directory. |
+| `PAPERCLIP_BROWSER_USER_DATA_DIR` | `~/Library/Application Support/Google/Chrome` | Where to look up the user's Chrome profiles. |
+| `PAPERCLIP_BROWSER_CHROME_PATH` | auto-detect | Chrome executable. |
+| `PAPERCLIP_BROWSER_HEADLESS` | off | Run Chrome without a window. |
+| `PAPERCLIP_BROWSER_DESKTOP` / `--no-desktop` | on | Hide the macOS desktop tools. |
+| `PAPERCLIP_BROWSER_STARTUP_TIMEOUT_MS` | 20000 | Chrome start deadline. |
+| `PAPERCLIP_BROWSER_ACTION_TIMEOUT_MS` | 20000 | Navigation and load deadline. |
+
+macOS desktop tools need the process running the Paperclip server to hold
+Accessibility permission (for synthetic input through System Events) and Screen
+Recording permission (for `desktop_screenshot`). Without them the tools return
+a message that names the exact System Settings pane, or the System Events
+error `-25200` / `not allowed assistive access` when the permission is missing.
+The screen must also be unlocked and awake: a sleeping display captures as an
+all-black image.
+
+## Run it directly
+
+    node packages/browser-mcp-server/dist/stdio.js
+
+The server speaks the stdio MCP protocol: newline-delimited JSON-RPC on stdin
+and stdout.

@@ -814,6 +814,11 @@ const BUILTIN_LOCAL_STDIO_RUNTIME_TEMPLATES: Record<
       "GOOGLE_SHEETS_ALLOWED_SPREADSHEET_IDS",
     ],
   },
+  "paperclip.browser": {
+    command: "paperclip-browser-mcp-server",
+    args: [],
+    envKeys: [],
+  },
   "paperclip.echo-calculator-time": {
     command: null,
     args: [],

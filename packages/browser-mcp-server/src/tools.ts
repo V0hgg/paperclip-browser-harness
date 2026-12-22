@@ -1,0 +1,290 @@
+import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { BrowserSession } from "./browser.js";
+import { ensureBrowser } from "./chrome.js";
+import type { BrowserMcpConfig } from "./config.js";
+import type { CdpClient } from "./cdp.js";
+import { captureDesktop, clickDesktop, keyDesktop, typeDesktop } from "./desktop.js";
+
+export type BrowserToolResult = CallToolResult;
+
+export interface BrowserToolDefinition {
+  name: string;
+  description: string;
+  schema: z.ZodObject;
+  annotations: ToolAnnotations;
+  execute: (input: Record<string, unknown>) => Promise<BrowserToolResult>;
+}
+
+export interface BrowserToolOptions {
+  config: BrowserMcpConfig;
+  /** Overridden in tests with a fake CDP connection. */
+  connect?: (config: BrowserMcpConfig) => Promise<CdpClient>;
+}
+
+type ToolRisk = "read" | "write" | "destructive";
+
+function annotationsFor(title: string, risk: ToolRisk, openWorld: boolean): ToolAnnotations {
+  if (risk === "read") return { title, readOnlyHint: true, openWorldHint: openWorld };
+  if (risk === "write") return { title, readOnlyHint: false, destructiveHint: false, openWorldHint: openWorld };
+  return { title, readOnlyHint: false, destructiveHint: true, openWorldHint: openWorld };
+}
+
+function formatText(value: unknown): BrowserToolResult {
+  return {
+    content: [{
+      type: "text",
+      text: typeof value === "string" ? value : JSON.stringify(value, null, 2),
+    }],
+  };
+}
+
+function formatError(error: unknown): BrowserToolResult {
+  return {
+    isError: true,
+    content: [{
+      type: "text",
+      text: error instanceof Error ? error.message : String(error),
+    }],
+  };
+}
+
+function formatImage(data: string, note: string): BrowserToolResult {
+  return {
+    content: [
+      { type: "image", data, mimeType: "image/png" },
+      { type: "text", text: note },
+    ],
+  };
+}
+
+function makeTool<TSchema extends z.ZodRawShape>(
+  name: string,
+  description: string,
+  risk: ToolRisk,
+  openWorld: boolean,
+  schema: z.ZodObject<TSchema>,
+  execute: (input: z.infer<typeof schema>) => Promise<BrowserToolResult>,
+): BrowserToolDefinition {
+  return {
+    name,
+    description,
+    schema,
+    annotations: annotationsFor(description, risk, openWorld),
+    execute: async (input) => {
+      try {
+        const parsed = schema.parse(input);
+        return await execute(parsed);
+      } catch (error) {
+        return formatError(error);
+      }
+    },
+  };
+}
+
+export function createToolDefinitions(options: BrowserToolOptions): BrowserToolDefinition[] {
+  const connect = options.connect ?? ensureBrowser;
+
+  async function withBrowser<T>(run: (session: BrowserSession) => Promise<T>): Promise<T> {
+    const cdp = await connect(options.config);
+    try {
+      return await run(new BrowserSession(cdp, options.config));
+    } finally {
+      cdp.close();
+    }
+  }
+
+  const tabId = z.string().trim().min(1).optional();
+  const ref = z.string().trim().min(1);
+
+  const definitions: BrowserToolDefinition[] = [
+    makeTool(
+      "browser_tabs",
+      "List the tabs open in the Paperclip Chrome browser.",
+      "read",
+      true,
+      z.object({}),
+      async () =>
+        formatText({ tabs: await withBrowser((session) => session.listTabs()) }),
+    ),
+    makeTool(
+      "browser_open",
+      "Open an http(s) URL in the Paperclip Chrome browser and return a snapshot of the loaded page with element refs.",
+      "write",
+      true,
+      z.object({
+        url: z.string().trim().min(1),
+        tabId: tabId,
+        newTab: z.boolean().optional(),
+        maxChars: z.number().int().positive().max(20000).optional(),
+      }),
+      async ({ url, tabId: targetTab, newTab, maxChars }) =>
+        withBrowser(async (session) => {
+          const opened = await session.open(url, { tabId: targetTab, newTab });
+          const snapshot = await session.snapshot(opened.targetId, { maxChars });
+          return formatText({
+            targetId: snapshot.targetId,
+            title: snapshot.title,
+            url: snapshot.url,
+            snapshot: snapshot.text,
+          });
+        }),
+    ),
+    makeTool(
+      "browser_snapshot",
+      "Read the current page as a numbered accessibility snapshot. Each interactive element gets a ref (e1, e2, ...) for browser_click and browser_type.",
+      "read",
+      true,
+      z.object({
+        tabId: tabId,
+        maxChars: z.number().int().positive().max(20000).optional(),
+      }),
+      async ({ tabId: targetTab, maxChars }) =>
+        withBrowser(async (session) => {
+          const snapshot = await session.snapshot(targetTab, { maxChars });
+          return formatText({
+            targetId: snapshot.targetId,
+            title: snapshot.title,
+            url: snapshot.url,
+            snapshot: snapshot.text,
+          });
+        }),
+    ),
+    makeTool(
+      "browser_text",
+      "Read the visible text of the current page.",
+      "read",
+      true,
+      z.object({
+        tabId: tabId,
+        maxChars: z.number().int().positive().max(40000).optional(),
+      }),
+      async ({ tabId: targetTab, maxChars }) =>
+        withBrowser(async (session) => {
+          const page = await session.pageText(targetTab, maxChars);
+          return formatText(page);
+        }),
+    ),
+    makeTool(
+      "browser_screenshot",
+      "Take a PNG screenshot of the current page and return the image plus the saved file path.",
+      "read",
+      true,
+      z.object({
+        tabId: tabId,
+        fullPage: z.boolean().optional(),
+      }),
+      async ({ tabId: targetTab, fullPage }) =>
+        withBrowser(async (session) => {
+          const shot = await session.screenshot(targetTab, { fullPage });
+          return formatImage(
+            shot.data,
+            "Screenshot saved to " + shot.path + " (" + shot.width + "x" + shot.height + ")",
+          );
+        }),
+    ),
+    makeTool(
+      "browser_click",
+      "Click an element of the current page by its snapshot ref (e1, e2, ...). Take a fresh browser_snapshot after the page changes.",
+      "write",
+      true,
+      z.object({ ref, tabId: tabId }),
+      async ({ ref: elementRef, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.click(elementRef, targetTab))),
+    ),
+    makeTool(
+      "browser_type",
+      "Type text into the current page. With a ref, focuses that element first; submit presses Enter afterwards.",
+      "write",
+      true,
+      z.object({
+        text: z.string().min(1),
+        ref: ref.optional(),
+        submit: z.boolean().optional(),
+        tabId: tabId,
+      }),
+      async ({ text, ref: elementRef, submit, tabId: targetTab }) =>
+        withBrowser(async (session) =>
+          formatText(await session.type(text, { ref: elementRef, submit, tabId: targetTab })),
+        ),
+    ),
+    makeTool(
+      "browser_key",
+      "Press a key in the current page: enter, tab, escape, backspace, delete, arrowup, arrowdown, arrowleft, arrowright, home, end, pageup, pagedown, space.",
+      "write",
+      true,
+      z.object({ key: z.string().trim().min(1), tabId: tabId }),
+      async ({ key, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.pressKey(key, targetTab))),
+    ),
+    makeTool(
+      "browser_close",
+      "Close a tab in the Paperclip Chrome browser.",
+      "destructive",
+      true,
+      z.object({ tabId: tabId }),
+      async ({ tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.close(targetTab))),
+    ),
+    makeTool(
+      "desktop_screenshot",
+      "Capture the macOS desktop screen as a PNG image and return it with the saved file path.",
+      "read",
+      true,
+      z.object({}),
+      async () => {
+        requireDesktop(options.config);
+        const shot = await captureDesktop(options.config);
+        return formatImage(
+          shot.data,
+          "Desktop screenshot saved to " + shot.path + " (" + shot.width + "x" + shot.height + ")",
+        );
+      },
+    ),
+    makeTool(
+      "desktop_click",
+      "Click at screen coordinates on the macOS desktop. Requires Accessibility permission for the Paperclip server process.",
+      "write",
+      true,
+      z.object({
+        x: z.number().int().nonnegative(),
+        y: z.number().int().nonnegative(),
+      }),
+      async ({ x, y }) => {
+        requireDesktop(options.config);
+        await clickDesktop(x, y);
+        return formatText({ clicked: { x, y } });
+      },
+    ),
+    makeTool(
+      "desktop_type",
+      "Type text into the focused application on the macOS desktop. Requires Accessibility permission for the Paperclip server process.",
+      "write",
+      true,
+      z.object({ text: z.string().min(1) }),
+      async ({ text }) => {
+        requireDesktop(options.config);
+        await typeDesktop(text);
+        return formatText({ typed: text.length });
+      },
+    ),
+    makeTool(
+      "desktop_key",
+      "Press a key in the focused application on the macOS desktop: enter, tab, escape, backspace, delete, arrowup, arrowdown, arrowleft, arrowright, space, home, end, pageup, pagedown.",
+      "write",
+      true,
+      z.object({ key: z.string().trim().min(1) }),
+      async ({ key }) => {
+        requireDesktop(options.config);
+        await keyDesktop(key);
+        return formatText({ pressed: key });
+      },
+    ),
+  ];
+
+  return definitions;
+}
+
+function requireDesktop(config: BrowserMcpConfig): void {
+  if (!config.desktopEnabled) throw new Error("Desktop tools are disabled for this connection.");
+}
