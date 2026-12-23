@@ -21,6 +21,8 @@ export interface SnapshotEntry {
   ref: string;
   role: string;
   name: string;
+  /** Zero-based occurrence of this role+name pair in the snapshot, for re-locating after the DOM changes. */
+  index: number;
   backendNodeId: number;
   value?: string;
 }
@@ -72,6 +74,7 @@ export function buildSnapshot(
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
   const entries: SnapshotEntry[] = [];
   const lines: string[] = [];
+  const occurrences = new Map<string, number>();
   let truncated = false;
 
   for (const node of nodes) {
@@ -84,10 +87,14 @@ export function buildSnapshot(
     if (INTERACTIVE_ROLES.has(role) && typeof backendNodeId === "number") {
       const ref = "e" + (entries.length + 1);
       const value = textValue(node.value);
+      const key = role + "\u0000" + name;
+      const index = occurrences.get(key) ?? 0;
+      occurrences.set(key, index + 1);
       entries.push({
         ref,
         role,
         name,
+        index,
         backendNodeId,
         ...(value ? { value } : {}),
       });

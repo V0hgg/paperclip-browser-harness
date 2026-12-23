@@ -17,6 +17,7 @@ A local process running as your user can still read the token file — the token
 ## What agents can read
 
 - `browser_storage` returns cookie values (including httpOnly), localStorage and sessionStorage. `browser_network` with `detail: true` returns request and response headers and POST bodies. `browser_console` returns page console output. `browser_eval` runs arbitrary JavaScript in the page. `browser_upload` attaches files from this computer to file inputs; paths are checked for existence, not restricted to a folder.
+- `browser_downloads` lists recent file names, sizes and times from your real Chrome Downloads folder (only files newer than maxAgeMs, default 10 minutes). `browser_pdf` writes PDFs into the bridge state folder.
 - Only install the connection for agents and people you trust with your browser profile. To scope it down, edit the connection's installs (company-wide vs specific agents) in Paperclip; do not create it for untrusted agents.
 
 ## Extension permissions

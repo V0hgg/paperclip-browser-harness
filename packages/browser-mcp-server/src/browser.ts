@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { tabStateDir, screenshotDir, type BrowserMcpConfig } from "./config.js";
+import { downloadDir, pdfDir, screenshotDir, tabStateDir, type BrowserMcpConfig } from "./config.js";
 import type { CdpClient } from "./cdp.js";
 import { buildSnapshot, type AxNode, type SnapshotEntry } from "./snapshot.js";
 
@@ -11,8 +11,16 @@ export interface BrowserTab {
   current: boolean;
 }
 
+interface ElementLocator {
+  role: string;
+  name: string;
+  index: number;
+}
+
 interface TabStateFile {
   refs: Record<string, number>;
+  /** Role/name/index of each ref, used to re-locate the element if its node is replaced. */
+  locators?: Record<string, ElementLocator>;
   updatedAt: string;
 }
 
@@ -135,9 +143,13 @@ export class BrowserSession {
     }
   }
 
-  private writeTabState(targetId: string, refs: Record<string, number>): void {
+  private writeTabState(
+    targetId: string,
+    refs: Record<string, number>,
+    locators: Record<string, ElementLocator>,
+  ): void {
     fs.mkdirSync(tabStateDir(this.config.stateDir), { recursive: true });
-    const state: TabStateFile = { refs, updatedAt: new Date().toISOString() };
+    const state: TabStateFile = { refs, locators, updatedAt: new Date().toISOString() };
     fs.writeFileSync(this.tabStatePath(targetId), JSON.stringify(state, null, 2) + "\n");
   }
 
@@ -275,8 +287,12 @@ export class BrowserSession {
     );
     const snapshot = buildSnapshot(tree.nodes ?? [], { maxChars: options.maxChars });
     const refs: Record<string, number> = {};
-    for (const entry of snapshot.entries) refs[entry.ref] = entry.backendNodeId;
-    this.writeTabState(targetId, refs);
+    const locators: Record<string, ElementLocator> = {};
+    for (const entry of snapshot.entries) {
+      refs[entry.ref] = entry.backendNodeId;
+      locators[entry.ref] = { role: entry.role, name: entry.name, index: entry.index };
+    }
+    this.writeTabState(targetId, refs, locators);
     const info = await this.pageInfo(sessionId);
     return { targetId, ...info, ...snapshot };
   }
@@ -324,15 +340,73 @@ export class BrowserSession {
     return { targetId, path: file, data: captured.data, width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
   }
 
-  private async resolveRef(targetId: string, ref: string): Promise<number> {
+  /**
+   * DOM.describeNode still answers for a node that was replaced or removed, so
+   * staleness is checked on the resolved object: a detached node reports
+   * isConnected === false and must be re-located.
+   */
+  private async nodeStillExists(sessionId: string, backendNodeId: number): Promise<boolean> {
+    try {
+      await this.cdp.send("DOM.enable", {}, sessionId).catch(() => undefined);
+      await this.cdp.send("Runtime.enable", {}, sessionId).catch(() => undefined);
+      const resolved = await this.cdp.send<{ object?: { objectId?: string } }>(
+        "DOM.resolveNode",
+        { backendNodeId },
+        sessionId,
+      );
+      const objectId = resolved.object?.objectId;
+      if (!objectId) return false;
+      const connected = await this.cdp.send<{ result?: { value?: unknown } }>(
+        "Runtime.callFunctionOn",
+        {
+          objectId,
+          functionDeclaration: "function () { return this.isConnected === true; }",
+          returnByValue: true,
+        },
+        sessionId,
+      );
+      return connected.result?.value === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Resolves a snapshot ref to a backendNodeId. If the DOM was rebuilt and the
+   * stored node id is stale, the element is found again in a fresh
+   * accessibility tree by its role, name and occurrence index, and the stored
+   * state is updated so later calls are fast.
+   */
+  private async resolveElementRef(sessionId: string, targetId: string, ref: string): Promise<number> {
     const state = this.readTabState(targetId);
-    const backendNodeId = state?.refs[ref];
-    if (typeof backendNodeId !== "number") {
+    if (!state) {
+      throw new Error("Unknown element ref " + ref + ". Take a fresh browser_snapshot before acting.");
+    }
+    const stored = state.refs[ref];
+    if (typeof stored === "number" && (await this.nodeStillExists(sessionId, stored))) {
+      return stored;
+    }
+    const locator = state.locators?.[ref];
+    if (locator) {
+      await this.cdp.send("Accessibility.enable", {}, sessionId).catch(() => undefined);
+      const tree = await this.cdp.send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree", {}, sessionId);
+      const fresh = buildSnapshot(tree.nodes ?? []);
+      const sameName = fresh.entries.filter((entry) => entry.role === locator.role && entry.name === locator.name);
+      const match = sameName[locator.index] ?? (sameName.length === 1 ? sameName[0] : undefined);
+      if (match) {
+        state.refs[ref] = match.backendNodeId;
+        state.locators = state.locators ?? {};
+        state.locators[ref] = { role: match.role, name: match.name, index: match.index };
+        state.updatedAt = new Date().toISOString();
+        fs.writeFileSync(this.tabStatePath(targetId), JSON.stringify(state, null, 2) + "\n");
+        return match.backendNodeId;
+      }
       throw new Error(
-        "Unknown element ref " + ref + ". Take a fresh browser_snapshot before acting.",
+        "Element ref " + ref + " (" + locator.role + " " + JSON.stringify(locator.name) +
+          ") is no longer on the page. Take a fresh browser_snapshot before acting.",
       );
     }
-    return backendNodeId;
+    throw new Error("Unknown element ref " + ref + ". Take a fresh browser_snapshot before acting.");
   }
 
   /**
@@ -345,7 +419,7 @@ export class BrowserSession {
     targetId: string,
     target: { ref?: string; selector?: string },
   ): Promise<number> {
-    if (target.ref) return this.resolveRef(targetId, target.ref);
+    if (target.ref) return this.resolveElementRef(sessionId, targetId, target.ref);
     if (target.selector) {
       const document = await this.cdp.send<{ root: { nodeId: number } }>(
         "DOM.getDocument",
@@ -988,6 +1062,85 @@ export class BrowserSession {
     );
     const info = await this.pageInfo(sessionId);
     return { targetId, from, to, ...info };
+  }
+
+  /**
+   * Lists recent files in the user's Chrome Downloads folder (downloads cannot
+   * be redirected through chrome.debugger), optionally waiting for a file
+   * whose name contains a substring.
+   */
+  async downloads(
+    options: { contains?: string; waitMs?: number; maxAgeMs?: number; tabId?: string } = {},
+  ): Promise<Record<string, unknown>> {
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const directory = downloadDir(this.config.stateDir);
+    const maxAgeMs = options.maxAgeMs ?? 600_000;
+    const listFiles = () => {
+      try {
+        const oldestAllowed = Date.now() - maxAgeMs;
+        return fs
+          .readdirSync(directory)
+          .filter((name) => !name.startsWith("."))
+          .map((name) => {
+            const stat = fs.statSync(path.join(directory, name));
+            return {
+              name,
+              size: stat.size,
+              mtimeMs: Math.round(stat.mtimeMs),
+              partial: name.endsWith(".crdownload"),
+            };
+          })
+          .filter((file) => file.mtimeMs >= oldestAllowed)
+          .sort((left, right) => right.mtimeMs - left.mtimeMs);
+      } catch {
+        return [];
+      }
+    };
+    const contains = options.contains ?? "";
+    const matched = (files: Array<{ name: string; partial: boolean }>) =>
+      files.filter((file) => !file.partial && file.name.includes(contains));
+    const started = Date.now();
+    let files = listFiles();
+    if (options.waitMs && matched(files).length === 0) {
+      const deadline = Date.now() + Math.min(options.waitMs, 60_000);
+      while (Date.now() < deadline) {
+        await delay(250);
+        files = listFiles();
+        if (matched(files).length > 0) break;
+      }
+    }
+    return {
+      targetId,
+      directory,
+      files,
+      matched: matched(files),
+      waitedMs: Date.now() - started,
+      maxAgeMs,
+    };
+  }
+
+  /** Prints the current page to PDF and saves it under <stateDir>/pdfs. */
+  async pdf(options: { tabId?: string } = {}): Promise<Record<string, unknown>> {
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const printed = await this.cdp.send<{ data?: string }>(
+      "Page.printToPDF",
+      { printBackground: true, preferCSSPageSize: true },
+      sessionId,
+    );
+    if (!printed.data) throw new Error("Chrome returned no PDF data for this page.");
+    const buffer = Buffer.from(printed.data, "base64");
+    const directory = pdfDir(this.config.stateDir);
+    fs.mkdirSync(directory, { recursive: true });
+    const file = path.join(
+      directory,
+      "page-" + new Date().toISOString().replace(/[:.]/g, "-") + "-" + targetId.slice(0, 8) + ".pdf",
+    );
+    fs.writeFileSync(file, buffer);
+    const info = await this.pageInfo(sessionId);
+    return { targetId, path: file, size: buffer.length, ...info };
   }
 
   async close(tabId?: string): Promise<{ targetId: string; closed: boolean }> {

@@ -295,6 +295,14 @@ async function main() {
       return "viewport " + viewport.data.length + " b64 | fullPage height " + height;
     });
 
+    await check("browser_pdf", async () => {
+      const pdf = await ok("browser_pdf", {});
+      const header = fs.readFileSync(String(pdf.path)).subarray(0, 5).toString();
+      expect(header === "%PDF-", "pdf header " + JSON.stringify(header));
+      expect(Number(pdf.size) > 500, "pdf too small: " + pdf.size);
+      return "size " + pdf.size + " at " + pdf.path;
+    });
+
     await check("browser_upload", async () => {
       const fixture = path.join(fixtureDir, "frame.html");
       const uploaded = await ok("browser_upload", { selector: "#file", files: [fixture] });
@@ -304,6 +312,17 @@ async function main() {
       const missing = await call("browser_upload", { selector: "#file", files: ["/tmp/definitely-missing-file-xyz"] });
       expect(!missing.ok && missing.error.includes("does not exist"), "missing file error");
       return "frame.html attached + missing file rejected";
+    });
+
+    await check("browser_downloads", async () => {
+      const started = Date.now();
+      await ok("browser_click", { selector: "#download-link" });
+      const result = await ok("browser_downloads", { contains: "pc-sample", waitMs: 8000 });
+      const matched = result.matched || [];
+      expect(matched.length >= 1, "download not found; files=" + JSON.stringify((result.files || []).map((file) => file.name)));
+      expect(matched[0].size > 0, "empty download");
+      expect(matched[0].mtimeMs >= started - 3000, "matched download is stale: " + matched[0].mtimeMs);
+      return matched[0].name + " " + matched[0].size + " bytes";
     });
 
     await check("browser_drag", async () => {
@@ -403,6 +422,21 @@ async function main() {
       return "status/manual/accept/prompt/dismiss/auto + errors";
     });
 
+    await check("browser_click self-heal", async () => {
+      await ok("browser_eval", { expression: "(() => { const old = document.getElementById('btn'); const fresh = old.cloneNode(true); old.replaceWith(fresh); document.getElementById('out').textContent = 'idle'; return 'rebuilt'; })()" });
+      await ok("browser_click", { ref: pressRef });
+      const out = await ok("browser_eval", { expression: "document.getElementById('out').textContent" });
+      expect(out.value === "clicked", "self-heal click did not trigger handler: " + JSON.stringify(out.value));
+      await ok("browser_eval", { expression: "(() => { const b = document.createElement('button'); b.id='temp-btn'; b.textContent='Temp'; document.body.appendChild(b); return 'added'; })()" });
+      const snap = await ok("browser_snapshot", {});
+      const match = String(snap.snapshot).match(/^(e\d+) button "Temp"/m);
+      expect(Boolean(match), "temp button not in snapshot");
+      await ok("browser_eval", { expression: "document.getElementById('temp-btn').remove(); 'removed'" });
+      const gone = await call("browser_click", { ref: match[1] });
+      expect(!gone.ok && gone.error.includes("no longer on the page"), "gone ref error: " + JSON.stringify(gone.error));
+      return "rebuilt DOM click healed; removed element reports clear error";
+    });
+
     await check("browser_history", async () => {
       await ok("browser_click", { selector: "#next" });
       const page2 = await ok("browser_eval", { expression: "location.pathname + '|' + document.title" });
@@ -446,6 +480,7 @@ async function main() {
     "browser_type", "browser_key", "browser_close", "browser_scroll", "browser_history", "browser_wait",
     "browser_hover", "browser_select", "browser_eval", "browser_console", "browser_network", "browser_dialog",
     "browser_upload", "browser_activate", "browser_perf", "browser_storage", "browser_drag",
+    "browser_downloads", "browser_pdf",
   ];
   let failed = 0;
   for (const result of results) {

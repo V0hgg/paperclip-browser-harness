@@ -57,6 +57,20 @@ export function screenshotDir(stateDir: string): string {
   return path.join(stateDir, "screenshots");
 }
 
+/**
+ * Where Chrome saves downloads. chrome.debugger cannot redirect downloads
+ * (browser-level commands are rejected), so browser_downloads reads the real
+ * Downloads folder with a recency filter. Override with PAPERCLIP_BROWSER_DOWNLOAD_DIR.
+ */
+export function downloadDir(_stateDir: string): string {
+  return process.env.PAPERCLIP_BROWSER_DOWNLOAD_DIR?.trim() || path.join(os.homedir(), "Downloads");
+}
+
+/** Folder browser_pdf writes printed pages to. */
+export function pdfDir(stateDir: string): string {
+  return path.join(stateDir, "pdfs");
+}
+
 function parseBoolean(value: string | undefined): boolean {
   return value === "1" || value?.toLowerCase() === "true";
 }

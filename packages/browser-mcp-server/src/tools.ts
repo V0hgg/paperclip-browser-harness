@@ -404,6 +404,29 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
         ),
     ),
     makeTool(
+      "browser_downloads",
+      "List files recently saved to this computer's Chrome Downloads folder (name, size, mtime). Chrome does not let the bridge redirect downloads, so files land in the normal Downloads folder; only files newer than maxAgeMs (default 10 minutes) are returned. contains filters by filename substring; waitMs polls up to that many milliseconds for a matching finished file.",
+      "read",
+      true,
+      z.object({
+        contains: z.string().min(1).optional(),
+        waitMs: z.number().int().positive().max(60000).optional(),
+        maxAgeMs: z.number().int().positive().max(86400000).optional(),
+        tabId: tabId,
+      }),
+      async ({ contains, waitMs, maxAgeMs, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.downloads({ contains, waitMs, maxAgeMs, tabId: targetTab }))),
+    ),
+    makeTool(
+      "browser_pdf",
+      "Print the current page to a PDF file saved under the bridge pdf folder. Returns the file path, size, title and URL.",
+      "read",
+      true,
+      z.object({ tabId: tabId }),
+      async ({ tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.pdf({ tabId: targetTab }))),
+    ),
+    makeTool(
       "desktop_screenshot",
       "Capture the macOS desktop screen as a PNG image and return it with the saved file path.",
       "read",

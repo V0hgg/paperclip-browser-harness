@@ -36,7 +36,7 @@ This folder is a standalone MCP tool server plus a Chrome extension. The extensi
    node packages/browser-mcp-server/scripts/browser-bridge.mjs install
    `
 
-   It builds the package when needed, starts the relay if it is not running, reads the bridge's 27 tools from `tools/list`, creates the stdio template `local.browser-bridge-extension`, creates the tool connection **Paperclip Browser (Chrome extension)** in your company, installs it for the whole company, and refreshes the catalog. Re-running it is safe (idempotent).
+   It builds the package when needed, starts the relay if it is not running, reads the bridge's 29 tools from `tools/list`, creates the stdio template `local.browser-bridge-extension`, creates the tool connection **Paperclip Browser (Chrome extension)** in your company, installs it for the whole company, and refreshes the catalog. Re-running it is safe (idempotent).
    Useful environment variables: `PAPERCLIP_API_URL` (default `http://127.0.0.1:3100`), `PAPERCLIP_API_TOKEN` for authenticated instances, `PAPERCLIP_COMPANY_ID`, `PAPERCLIP_BROWSER_RELAY_PORT`.
 
 4. Check everything:
@@ -53,7 +53,7 @@ Give agents short, explicit briefs. Name the browser tools and forbid shell work
 
 > Use the browser tools (app_mcp_browserext_browser_*) to open http://127.0.0.1:8765/ in my Chrome, wait for text "ready-marker", click the button labelled "Press me", read the page text and post the result as a comment.
 
-A typical loop: `browser_tabs` → `browser_open` → `browser_snapshot` (returns refs `e1`, `e2`, …) → `browser_click` / `browser_type` → `browser_wait` → `browser_text` or `browser_screenshot`. Every action accepts a snapshot ref or a CSS selector. Use `browser_console` and `browser_network` to see errors and requests, `browser_perf` for timings, `browser_storage` for cookies/storage, `browser_dialog` for alert/confirm/prompt, `browser_upload` for file inputs and `browser_drag` for drag and drop.
+A typical loop: `browser_tabs` → `browser_open` → `browser_snapshot` (returns refs `e1`, `e2`, …) → `browser_click` / `browser_type` → `browser_wait` → `browser_text` or `browser_screenshot`. Every action accepts a snapshot ref or a CSS selector. Use `browser_console` and `browser_network` to see errors and requests, `browser_perf` for timings, `browser_storage` for cookies/storage, `browser_dialog` for alert/confirm/prompt, `browser_upload` for file inputs, `browser_drag` for drag and drop, `browser_pdf` to print a page and `browser_downloads` to list recent files in your Chrome Downloads folder. Snapshot refs self-heal: if a button is re-rendered, clicking the old ref still works by re-locating it by role and name.
 
 Chrome shows an "is debugging this browser" bar on tabs an agent touches. Close DevTools on a tab before asking an agent to drive it.
 

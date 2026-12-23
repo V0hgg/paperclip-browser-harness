@@ -32,6 +32,8 @@ it and the agent never receives raw browser credentials or Chrome debug ports.
 | `browser_perf` | Read | Chrome performance counters plus navigation timing for the tab. |
 | `browser_storage` | Write | Cookies, localStorage or sessionStorage of the current page. |
 | `browser_drag` | Write | Drag the mouse from one element to another (refs or CSS selectors). |
+| `browser_downloads` | Read | List recent files in the Chrome Downloads folder (contains, waitMs, maxAgeMs). |
+| `browser_pdf` | Read | Print the current page to a PDF file under <stateDir>/pdfs. |
 | `desktop_screenshot` | Read | macOS screen capture. |
 | `desktop_click`, `desktop_type`, `desktop_key` | Write | macOS synthetic input. |
 
@@ -151,5 +153,13 @@ See [SETUP.md](SETUP.md) for the fresh-machine install (clone, build, load the u
 
 - Installer / doctor: `node scripts/browser-bridge.mjs install` then `node scripts/browser-bridge.mjs doctor` (or `pnpm --filter @paperclipai/browser-mcp-server bridge:doctor`).
 - Extension v1.4.0 pins its Chrome extension ID through the public key in `chrome-extension/manifest.json`; the relay only accepts that origin (`chrome-extension://jgokjkpajkbkafhknkidmkalpibicpbn`).
-- Tests: `pnpm --filter @paperclipai/browser-mcp-server test` runs 23 vitest tests, including a Node integration test that loads the real `chrome-extension/background.js` against a real relay with mocked Chrome APIs (`src/extension-script.test.ts`).
+- Tests: `pnpm --filter @paperclipai/browser-mcp-server test` runs 27 vitest tests, including a Node integration test that loads the real `chrome-extension/background.js` against a real relay with mocked Chrome APIs (`src/extension-script.test.ts`).
 - CI: `.github/workflows/browser-bridge-ci.yml` runs typecheck, tests and build for changes to this package.
+
+## v1.5 notes
+
+- Self-healing snapshot refs: every ref stores its role, name and occurrence index. If the element's node was replaced or re-rendered, click/type/hover/select/upload/drag re-locate it in a fresh accessibility tree instead of failing; a removed element reports a clear "no longer on the page" error.
+- browser_downloads lists recent files in your real Chrome Downloads folder (Chrome does not let chrome.debugger redirect downloads); contains/waitMs/maxAgeMs filter and wait for a finished download. Override the folder with PAPERCLIP_BROWSER_DOWNLOAD_DIR.
+- browser_pdf prints the page to PDF under <stateDir>/pdfs.
+- scripts/e2e-multi-extension.mjs verifies several Chrome profiles/extensions connected to one relay (aggregated tabs, routed calls).
+- 27 vitest tests; E2E covers 25 browser tools (plus 4 desktop tools = 29 in the catalog).

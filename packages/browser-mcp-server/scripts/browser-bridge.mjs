@@ -358,20 +358,33 @@ async function commandDoctor() {
     try {
       const connectionsRaw = await api("GET", "/companies/" + companyId + "/tools/connections");
       const connections = connectionsRaw?.connections || [];
-      const connection = connections.find(
+      const candidates = connections.filter(
         (candidate) =>
           typeof candidate.config?.templateId === "string" &&
           (candidate.config.templateId.includes("browser") || candidate.name === connectionName),
       );
-      record(Boolean(connection), connection ? "Browser connection found: " + connection.name + " (" + connection.id + ", template " + connection.config.templateId + ")" : "No browser connection found - run: browser-bridge.mjs install");
-      if (connection) {
+      let connection = null;
+      let connectionToolCount = 0;
+      for (const candidate of candidates) {
         try {
-          const catalog = await api("GET", "/tool-connections/" + connection.id + "/catalog");
+          const catalog = await api("GET", "/tool-connections/" + candidate.id + "/catalog");
           const count = (catalog?.catalog || []).length;
-          record(count >= 20, "Catalog lists " + count + " browser tools");
-        } catch (error) {
-          record(false, "Could not read connection catalog: " + error.message);
+          if (count > connectionToolCount) {
+            connection = candidate;
+            connectionToolCount = count;
+          }
+        } catch {
+          // Skip connections whose catalog cannot be read.
         }
+      }
+      record(
+        Boolean(connection),
+        connection
+          ? "Browser connection found: " + connection.name + " (" + connection.id + ", template " + connection.config.templateId + ", " + connectionToolCount + " tools)"
+          : "No browser connection found - run: browser-bridge.mjs install",
+      );
+      if (connection) {
+        record(connectionToolCount >= 20, "Catalog lists " + connectionToolCount + " browser tools");
       }
     } catch (error) {
       record(false, "Could not list tool connections: " + error.message);
