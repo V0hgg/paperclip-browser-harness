@@ -144,3 +144,12 @@ and stdout.
 - Extension path in errors is resolved relative to the installed package (dist/../chrome-extension), so it works from any install directory; PAPERCLIP_BROWSER_EXTENSION_DIR overrides it.
 - browser_text includes iframe content: same-origin frames through the page, cross-origin frames through chrome.scripting allFrames.
 - browser_network detail=true returns request/response headers and postData (values can be sensitive). networkIdle wait uses the extension request counter.
+
+## Installing for a new machine and security
+
+See [SETUP.md](SETUP.md) for the fresh-machine install (clone, build, load the unpacked extension, run the installer, doctor) and [SECURITY.md](SECURITY.md) for the threat model and known limits.
+
+- Installer / doctor: `node scripts/browser-bridge.mjs install` then `node scripts/browser-bridge.mjs doctor` (or `pnpm --filter @paperclipai/browser-mcp-server bridge:doctor`).
+- Extension v1.4.0 pins its Chrome extension ID through the public key in `chrome-extension/manifest.json`; the relay only accepts that origin (`chrome-extension://jgokjkpajkbkafhknkidmkalpibicpbn`).
+- Tests: `pnpm --filter @paperclipai/browser-mcp-server test` runs 23 vitest tests, including a Node integration test that loads the real `chrome-extension/background.js` against a real relay with mocked Chrome APIs (`src/extension-script.test.ts`).
+- CI: `.github/workflows/browser-bridge-ci.yml` runs typecheck, tests and build for changes to this package.

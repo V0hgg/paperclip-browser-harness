@@ -23,6 +23,20 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  */
 
 export const DEFAULT_RELAY_PORT = 9333;
+
+/**
+ * Stable Chrome extension ID derived from the public key pinned in
+ * chrome-extension/manifest.json. Only this extension may open /extension.
+ */
+export const EXTENSION_ID = "jgokjkpajkbkafhknkidmkalpibicpbn";
+export const EXTENSION_ORIGIN = "chrome-extension://" + EXTENSION_ID;
+
+function isAllowedExtensionOrigin(origin: string): boolean {
+  if (process.env.PAPERCLIP_BROWSER_ALLOW_ANY_EXTENSION === "1") {
+    return origin.startsWith("chrome-extension://");
+  }
+  return origin === EXTENSION_ORIGIN;
+}
 export const DEFAULT_TOKEN_FILE = path.join(
   os.homedir(),
   ".paperclip",
@@ -420,7 +434,7 @@ export function startRelayServer(
     // Browser pages always send an Origin header. Only the Chrome extension
     // (chrome-extension:// origin) and local processes (no Origin) may connect.
     const origin = request.headers.origin;
-    if (typeof origin === "string" && !origin.startsWith("chrome-extension://")) {
+    if (typeof origin === "string" && !isAllowedExtensionOrigin(origin)) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;

@@ -1,0 +1,34 @@
+name: Browser Bridge CI
+
+on:
+  push:
+    paths:
+      - "packages/browser-mcp-server/**"
+      - ".github/workflows/browser-bridge-ci.yml"
+  pull_request:
+    paths:
+      - "packages/browser-mcp-server/**"
+      - ".github/workflows/browser-bridge-ci.yml"
+
+concurrency:
+  group: browser-bridge-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @paperclipai/browser-mcp-server...
+      - run: pnpm --filter @paperclipai/browser-mcp-server typecheck
+      - run: pnpm --filter @paperclipai/browser-mcp-server test
+      - run: pnpm --filter @paperclipai/browser-mcp-server build
+

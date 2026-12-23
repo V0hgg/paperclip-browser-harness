@@ -72,7 +72,19 @@ function readRelayToken(): string | null {
 
 /** Returns a CDP client whose calls the relay forwards to the Chrome extension. */
 export async function connectExtensionBrowser(config: BrowserMcpConfig): Promise<CdpClient> {
-  await ensureRelay(config.relayPort);
+  let status = await ensureRelay(config.relayPort);
+  // The relay may have just been spawned; the extension reconnects within a
+  // couple of seconds, so wait briefly before handing the call to the relay.
+  if (!status.extensionConnected) {
+    const deadline = Date.now() + 3_500;
+    while (Date.now() < deadline) {
+      await delay(200);
+      const next = await relayStatus(config.relayPort);
+      if (!next) continue;
+      status = next;
+      if (status.extensionConnected) break;
+    }
+  }
   const token = readRelayToken();
   const query = token ? "?token=" + encodeURIComponent(token) : "";
   return connectCdp("ws://127.0.0.1:" + config.relayPort + "/client" + query);

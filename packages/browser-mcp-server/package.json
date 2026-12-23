@@ -40,7 +40,9 @@
     "build": "tsc",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "bridge:install": "node scripts/browser-bridge.mjs install",
+    "bridge:doctor": "node scripts/browser-bridge.mjs doctor"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
