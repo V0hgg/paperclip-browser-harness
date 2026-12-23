@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Paperclip Browser Bridge",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Lets Paperclip browser tools control the tabs already open in this Chrome profile.",
   "minimum_chrome_version": "116",
   "permissions": [

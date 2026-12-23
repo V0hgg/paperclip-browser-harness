@@ -30,7 +30,7 @@ const attachedTabs = new Set();
 function diagnosticsFor(tabId) {
   let state = diagnostics.get(tabId);
   if (!state) {
-    state = { console: [], requests: [], pendingRequests: new Map(), dialog: null };
+    state = { console: [], requests: [], pendingRequests: new Map(), dialog: null, lastDialog: null, autoDismiss: true };
     diagnostics.set(tabId, state);
   }
   return state;
@@ -116,14 +116,22 @@ function recordEvent(tabId, method, params) {
       trimList(state.requests, MAX_NETWORK);
     }
   } else if (method === "Page.javascriptDialogOpening") {
-    state.dialog = {
+    const info = {
       type: params.type || "alert",
       message: params.message || "",
       defaultPrompt: params.defaultPrompt || "",
       url: params.url || "",
+      at: Date.now(),
     };
+    state.lastDialog = info;
+    if (state.autoDismiss === false) {
+      state.dialog = Object.assign({ pending: true }, info);
+    } else {
+      state.dialog = Object.assign({ pending: false, autoDismissed: true }, info);
+      chrome.debugger.sendCommand({ tabId }, "Page.handleJavaScriptDialog", { accept: false }).catch(() => {});
+    }
   } else if (method === "Page.javascriptDialogClosed") {
-    state.dialog = null;
+    if (state.dialog && state.dialog.pending) state.dialog = null;
   }
 }
 
@@ -296,12 +304,28 @@ async function execute(method, params, sessionId) {
   }
   if (method === "Paperclip.getDialog") {
     const tabId = await tabIdForTarget(sessionId);
-    return { dialog: diagnosticsFor(tabId).dialog };
+    const state = diagnosticsFor(tabId);
+    return { dialog: state.dialog, lastDialog: state.lastDialog, autoDismiss: state.autoDismiss !== false };
+  }
+  if (method === "Paperclip.setDialogAutoDismiss") {
+    const tabId = await tabIdForTarget(sessionId);
+    const state = diagnosticsFor(tabId);
+    state.autoDismiss = params.autoDismiss !== false;
+    return { autoDismiss: state.autoDismiss };
   }
   if (method === "Paperclip.handleDialog") {
     const tabId = await tabIdForTarget(sessionId);
     const state = diagnosticsFor(tabId);
-    if (!state.dialog) throw new Error("No JavaScript dialog is open on this tab.");
+    if (!state.dialog || state.dialog.pending === false) {
+      const last = state.lastDialog;
+      const suffix = last ? " Last dialog: " + last.type + " " + JSON.stringify(last.message) + "." : "";
+      throw new Error(
+        "No JavaScript dialog is waiting on this tab." + suffix +
+          (state.autoDismiss !== false
+            ? " Dialogs are auto-dismissed by default; call browser_dialog with action manual before triggering one to handle it yourself."
+            : ""),
+      );
+    }
     const accept = params.action === "accept";
     const commandParams = { accept };
     if (accept && typeof params.promptText === "string") commandParams.promptText = params.promptText;

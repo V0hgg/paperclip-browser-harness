@@ -714,24 +714,50 @@ export class BrowserSession {
     return { targetId, requests: result.requests ?? [] };
   }
 
-  /** Reports the open JavaScript dialog for a tab, or accepts/dismisses it. */
+  /**
+   * Reads dialog state for a tab or controls it. Dialogs are auto-dismissed by
+   * default and kept as lastDialog so they never block a tool call; switch to
+   * manual mode to accept or dismiss a dialog yourself. This method attaches
+   * without re-enabling Page/Runtime so it does not disturb an open dialog.
+   */
   async dialog(
-    options: { action?: "status" | "accept" | "dismiss"; promptText?: string; tabId?: string } = {},
-  ): Promise<{ targetId: string; dialog: unknown; handled?: string }> {
+    options: { action?: "status" | "accept" | "dismiss" | "auto" | "manual"; promptText?: string; tabId?: string } = {},
+  ): Promise<Record<string, unknown>> {
     const targetId = await this.resolveTargetId(options.tabId);
     this.writeCurrentTargetId(targetId);
-    const sessionId = await this.attach(targetId);
+    const attached = await this.cdp.send<{ sessionId: string }>("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    const sessionId = attached.sessionId;
     const action = options.action ?? "status";
+    if (action === "auto" || action === "manual") {
+      const result = await this.cdp.send<{ autoDismiss?: boolean }>(
+        "Paperclip.setDialogAutoDismiss",
+        { autoDismiss: action === "auto" },
+        sessionId,
+      );
+      return { targetId, autoDismiss: result.autoDismiss === true };
+    }
     if (action === "status") {
-      const status = await this.cdp.send<{ dialog?: unknown }>("Paperclip.getDialog", {}, sessionId);
-      return { targetId, dialog: status.dialog ?? null };
+      const status = await this.cdp.send<{ dialog?: unknown; lastDialog?: unknown; autoDismiss?: boolean }>(
+        "Paperclip.getDialog",
+        {},
+        sessionId,
+      );
+      return {
+        targetId,
+        dialog: status.dialog ?? null,
+        lastDialog: status.lastDialog ?? null,
+        autoDismiss: status.autoDismiss !== false,
+      };
     }
     const handled = await this.cdp.send<{ handled?: string }>(
       "Paperclip.handleDialog",
       { action, promptText: options.promptText },
       sessionId,
     );
-    return { targetId, dialog: null, handled: handled.handled ?? action };
+    return { targetId, handled: handled.handled ?? action };
   }
 
   /** Sets files on a file input (snapshot ref or CSS selector) from paths on this computer. */

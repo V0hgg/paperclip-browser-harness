@@ -325,11 +325,11 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
     ),
     makeTool(
       "browser_dialog",
-      "JavaScript alert, confirm and prompt dialogs. action status reports whether one is open; accept or dismiss answers it (promptText fills a prompt). Dialogs block the page until handled.",
+      "JavaScript alert, confirm and prompt dialogs. Dialogs are auto-dismissed by default so they never block tools; status shows the last one (type, message). Switch with action manual to keep dialogs open, then accept or dismiss them (promptText fills a prompt) or action auto to restore auto-dismiss.",
       "write",
       true,
       z.object({
-        action: z.enum(["status", "accept", "dismiss"]).optional(),
+        action: z.enum(["status", "accept", "dismiss", "auto", "manual"]).optional(),
         promptText: z.string().optional(),
         tabId: tabId,
       }),
