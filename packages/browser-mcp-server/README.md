@@ -14,7 +14,7 @@ it and the agent never receives raw browser credentials or Chrome debug ports.
 | `browser_snapshot` | Read | Accessibility snapshot; interactive elements get refs `e1`, `e2`, ... |
 | `browser_text` | Read | Visible page text. |
 | `browser_screenshot` | Read | PNG screenshot as image content plus the saved file path. |
-| `browser_click` | Write | Click an element by snapshot ref. |
+| `browser_click` | Write | Click an element by snapshot ref or CSS selector. |
 | `browser_type` | Write | Type text, optionally focusing a ref and pressing Enter. |
 | `browser_key` | Write | Press enter, tab, escape, arrows, space and similar keys. |
 | `browser_close` | Destructive | Close a tab. |
@@ -24,6 +24,11 @@ it and the agent never receives raw browser credentials or Chrome debug ports.
 | `browser_hover` | Write | Move the mouse over an element ref to reveal menus or tooltips. |
 | `browser_select` | Write | Choose options in a <select> element by ref and value or label. |
 | `browser_eval` | Write | Evaluate a JavaScript expression in the page and return its value. |
+| `browser_console` | Read | Recent console messages and uncaught errors for the tab. |
+| `browser_network` | Read | Recent network requests with status codes and failures. |
+| `browser_dialog` | Write | Report, accept or dismiss JavaScript alert, confirm and prompt dialogs. |
+| `browser_upload` | Write | Set files on a file input from paths on the Paperclip host. |
+| `browser_activate` | Write | Bring a tab to the front of its Chrome window. |
 | `desktop_screenshot` | Read | macOS screen capture. |
 | `desktop_click`, `desktop_type`, `desktop_key` | Write | macOS synthetic input. |
 

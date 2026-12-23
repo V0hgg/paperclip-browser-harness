@@ -10,6 +10,9 @@
 const RELAY_PORT = 9333;
 const RECONNECT_DELAY_MS = 2000;
 const KEEPALIVE_MS = 20000;
+const MAX_CONSOLE = 200;
+const MAX_NETWORK = 200;
+const MAX_PENDING = 500;
 
 let socket = null;
 let reconnectTimer = null;
@@ -20,6 +23,109 @@ let keepAliveTimer = null;
 const targetToTab = new Map();
 const tabToTarget = new Map();
 const attachedTabs = new Set();
+
+// Diagnostics kept per tab while the extension is attached: the bridge runs
+// one short-lived process per tool call, so the buffers live here and the
+// bridge reads them with the Paperclip.* methods below.
+function diagnosticsFor(tabId) {
+  let state = diagnostics.get(tabId);
+  if (!state) {
+    state = { console: [], requests: [], pendingRequests: new Map(), dialog: null };
+    diagnostics.set(tabId, state);
+  }
+  return state;
+}
+const diagnostics = new Map();
+
+function trimList(list, max) {
+  if (list.length > max) list.splice(0, list.length - max);
+}
+
+function trimPending(map) {
+  while (map.size > MAX_PENDING) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+}
+
+function previewArgs(args) {
+  return (args || [])
+    .map((arg) => {
+      if (arg && arg.value !== undefined) return typeof arg.value === "string" ? arg.value : JSON.stringify(arg.value);
+      if (arg && arg.description) return String(arg.description);
+      if (arg && arg.type) return String(arg.type);
+      return "";
+    })
+    .join(" ")
+    .slice(0, 2000);
+}
+
+function recordEvent(tabId, method, params) {
+  const state = diagnosticsFor(tabId);
+  if (method === "Runtime.consoleAPICalled") {
+    state.console.push({ at: Date.now(), level: params.type || "log", text: previewArgs(params.args) });
+    trimList(state.console, MAX_CONSOLE);
+  } else if (method === "Runtime.exceptionThrown") {
+    const details = params.exceptionDetails || {};
+    const text = (details.exception && details.exception.description) || details.text || "Uncaught exception";
+    state.console.push({ at: Date.now(), level: "error", text: String(text).slice(0, 2000) });
+    trimList(state.console, MAX_CONSOLE);
+  } else if (method === "Log.entryAdded") {
+    const entry = params.entry || {};
+    state.console.push({ at: Date.now(), level: entry.level || "info", text: String(entry.text || "").slice(0, 2000) });
+    trimList(state.console, MAX_CONSOLE);
+  } else if (method === "Network.requestWillBeSent") {
+    const request = params.request || {};
+    state.pendingRequests.set(params.requestId, {
+      method: request.method || "GET",
+      url: request.url || "",
+      type: params.type || "",
+      startedAt: Date.now(),
+    });
+    trimPending(state.pendingRequests);
+  } else if (method === "Network.responseReceived") {
+    const pending = state.pendingRequests.get(params.requestId);
+    const response = params.response || {};
+    if (pending) {
+      state.pendingRequests.delete(params.requestId);
+      state.requests.push({
+        at: pending.startedAt,
+        method: pending.method,
+        url: pending.url || response.url || "",
+        status: response.status || 0,
+        type: params.type || pending.type,
+        mimeType: response.mimeType || "",
+        failed: false,
+      });
+      trimList(state.requests, MAX_NETWORK);
+    }
+  } else if (method === "Network.loadingFailed") {
+    const pending = state.pendingRequests.get(params.requestId);
+    if (pending) {
+      state.pendingRequests.delete(params.requestId);
+      state.requests.push({
+        at: pending.startedAt,
+        method: pending.method,
+        url: pending.url,
+        status: 0,
+        type: params.type || pending.type,
+        mimeType: "",
+        failed: true,
+        errorText: params.errorText || "failed",
+      });
+      trimList(state.requests, MAX_NETWORK);
+    }
+  } else if (method === "Page.javascriptDialogOpening") {
+    state.dialog = {
+      type: params.type || "alert",
+      message: params.message || "",
+      defaultPrompt: params.defaultPrompt || "",
+      url: params.url || "",
+    };
+  } else if (method === "Page.javascriptDialogClosed") {
+    state.dialog = null;
+  }
+}
 
 function send(value) {
   if (socket && socket.readyState === WebSocket.OPEN) {
@@ -55,11 +161,22 @@ async function tabIdForTarget(targetId) {
   return tabId;
 }
 
+async function enableDiagnosticsDomains(tabId) {
+  for (const domain of ["Network.enable", "Log.enable", "Runtime.enable", "Page.enable"]) {
+    try {
+      await chrome.debugger.sendCommand({ tabId }, domain, {});
+    } catch {
+      // A domain the tab cannot provide must not stop the attach itself.
+    }
+  }
+}
+
 async function attachTab(tabId) {
   if (attachedTabs.has(tabId)) return;
   try {
     await chrome.debugger.attach({ tabId }, "1.3");
     attachedTabs.add(tabId);
+    await enableDiagnosticsDomains(tabId);
     return;
   } catch (error) {
     const message = errorMessage(error);
@@ -76,6 +193,7 @@ async function attachTab(tabId) {
       { expression: "1", returnByValue: true },
     );
     attachedTabs.add(tabId);
+    await enableDiagnosticsDomains(tabId);
   } catch (error) {
     throw new Error(
       "DevTools or another extension is attached to this tab, so Paperclip cannot control it. " +
@@ -138,6 +256,7 @@ async function execute(method, params, sessionId) {
   if (method === "Target.closeTarget") {
     const tabId = await tabIdForTarget(params.targetId);
     await detachTab(tabId);
+    diagnostics.delete(tabId);
     await chrome.tabs.remove(tabId);
     return {};
   }
@@ -145,6 +264,50 @@ async function execute(method, params, sessionId) {
     const tabId = await tabIdForTarget(params.targetId);
     await attachTab(tabId);
     return { sessionId: String(params.targetId) };
+  }
+  if (method === "Target.activateTarget") {
+    const tabId = await tabIdForTarget(params.targetId);
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    if (tab && typeof tab.windowId === "number") {
+      try {
+        await chrome.windows.update(tab.windowId, { focused: true });
+      } catch {
+        // The window may have closed; the tab update still counts.
+      }
+    }
+    return {};
+  }
+  if (method === "Paperclip.getConsole") {
+    const tabId = await tabIdForTarget(sessionId);
+    const state = diagnosticsFor(tabId);
+    const limit = Math.max(1, Math.min(Number(params.limit) || 100, MAX_CONSOLE));
+    const messages = state.console.slice(-limit);
+    if (params.clear === true) state.console = [];
+    return { messages };
+  }
+  if (method === "Paperclip.getNetwork") {
+    const tabId = await tabIdForTarget(sessionId);
+    const state = diagnosticsFor(tabId);
+    const limit = Math.max(1, Math.min(Number(params.limit) || 100, MAX_NETWORK));
+    const source = params.failedOnly === true ? state.requests.filter((entry) => entry.failed) : state.requests;
+    const requests = source.slice(-limit);
+    if (params.clear === true) state.requests = [];
+    return { requests };
+  }
+  if (method === "Paperclip.getDialog") {
+    const tabId = await tabIdForTarget(sessionId);
+    return { dialog: diagnosticsFor(tabId).dialog };
+  }
+  if (method === "Paperclip.handleDialog") {
+    const tabId = await tabIdForTarget(sessionId);
+    const state = diagnosticsFor(tabId);
+    if (!state.dialog) throw new Error("No JavaScript dialog is open on this tab.");
+    const accept = params.action === "accept";
+    const commandParams = { accept };
+    if (accept && typeof params.promptText === "string") commandParams.promptText = params.promptText;
+    await chrome.debugger.sendCommand({ tabId }, "Page.handleJavaScriptDialog", commandParams);
+    state.dialog = null;
+    return { handled: params.action };
   }
   const tabId = await tabIdForTarget(sessionId);
   const result = await chrome.debugger.sendCommand({ tabId }, method, params || {});
@@ -211,6 +374,10 @@ function connect() {
   }
   socket = next;
   next.addEventListener("open", () => {
+    send({
+      type: "hello",
+      info: { name: "Paperclip Browser Bridge", version: chrome.runtime.getManifest().version },
+    });
     startKeepAlive();
   });
   next.addEventListener("message", (event) => {
@@ -232,6 +399,7 @@ function connect() {
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (typeof source.tabId !== "number") return;
+  recordEvent(source.tabId, method, params || {});
   send({
     type: "event",
     method,
@@ -241,11 +409,15 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 });
 
 chrome.debugger.onDetach.addListener((source) => {
-  if (typeof source.tabId === "number") attachedTabs.delete(source.tabId);
+  if (typeof source.tabId === "number") {
+    attachedTabs.delete(source.tabId);
+    diagnostics.delete(source.tabId);
+  }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   attachedTabs.delete(tabId);
+  diagnostics.delete(tabId);
   const targetId = tabToTarget.get(tabId);
   if (targetId) targetToTab.delete(targetId);
   tabToTarget.delete(tabId);

@@ -332,6 +332,42 @@ export class BrowserSession {
     return backendNodeId;
   }
 
+  /**
+   * Resolves an element from a snapshot ref or from a CSS selector. Selectors
+   * let agents act on elements the snapshot does not list as interactive, for
+   * example a div that only shows a menu on hover.
+   */
+  private async backendNodeIdFor(
+    sessionId: string,
+    targetId: string,
+    target: { ref?: string; selector?: string },
+  ): Promise<number> {
+    if (target.ref) return this.resolveRef(targetId, target.ref);
+    if (target.selector) {
+      const document = await this.cdp.send<{ root: { nodeId: number } }>(
+        "DOM.getDocument",
+        { depth: 0 },
+        sessionId,
+      );
+      const query = await this.cdp.send<{ nodeId: number }>(
+        "DOM.querySelector",
+        { nodeId: document.root.nodeId, selector: target.selector },
+        sessionId,
+      );
+      if (!query.nodeId) throw new Error("No element matches CSS selector " + target.selector);
+      const described = await this.cdp.send<{ node: { backendNodeId?: number } }>(
+        "DOM.describeNode",
+        { nodeId: query.nodeId },
+        sessionId,
+      );
+      if (typeof described.node?.backendNodeId !== "number") {
+        throw new Error("Could not resolve CSS selector " + target.selector + " to a page element.");
+      }
+      return described.node.backendNodeId;
+    }
+    throw new Error("Give a ref from browser_snapshot or a CSS selector.");
+  }
+
   private async clickBackendNode(sessionId: string, backendNodeId: number): Promise<void> {
     const point = await this.locateElement(sessionId, backendNodeId);
     await this.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y }, sessionId);
@@ -361,27 +397,32 @@ export class BrowserSession {
   }
 
   async click(
-    ref: string,
+    target: string | { ref?: string; selector?: string },
     tabId?: string,
   ): Promise<{ targetId: string; ref: string; title: string; url: string }> {
+    const wanted = typeof target === "string" ? { ref: target } : target;
+    const label = wanted.ref ?? wanted.selector ?? "";
     const targetId = await this.resolveTargetId(tabId);
     this.writeCurrentTargetId(targetId);
     const sessionId = await this.attach(targetId);
-    const backendNodeId = await this.resolveRef(targetId, ref);
+    const backendNodeId = await this.backendNodeIdFor(sessionId, targetId, wanted);
     await this.clickBackendNode(sessionId, backendNodeId);
     const info = await this.pageInfo(sessionId);
-    return { targetId, ref, ...info };
+    return { targetId, ref: label, ...info };
   }
 
   async type(
     text: string,
-    options: { ref?: string; submit?: boolean; tabId?: string } = {},
+    options: { ref?: string; selector?: string; submit?: boolean; tabId?: string } = {},
   ): Promise<{ targetId: string; typed: number; submitted: boolean }> {
     const targetId = await this.resolveTargetId(options.tabId);
     this.writeCurrentTargetId(targetId);
     const sessionId = await this.attach(targetId);
-    if (options.ref) {
-      const backendNodeId = await this.resolveRef(targetId, options.ref);
+    if (options.ref || options.selector) {
+      const backendNodeId = await this.backendNodeIdFor(sessionId, targetId, {
+        ref: options.ref,
+        selector: options.selector,
+      });
       await this.clickBackendNode(sessionId, backendNodeId);
     }
     await this.cdp.send("Input.insertText", { text }, sessionId);
@@ -565,26 +606,33 @@ export class BrowserSession {
     }
   }
 
-  async hover(ref: string, tabId?: string): Promise<{ targetId: string; ref: string; title: string; url: string }> {
+  async hover(
+    target: string | { ref?: string; selector?: string },
+    tabId?: string,
+  ): Promise<{ targetId: string; ref: string; title: string; url: string }> {
+    const wanted = typeof target === "string" ? { ref: target } : target;
+    const label = wanted.ref ?? wanted.selector ?? "";
     const targetId = await this.resolveTargetId(tabId);
     this.writeCurrentTargetId(targetId);
     const sessionId = await this.attach(targetId);
-    const backendNodeId = await this.resolveRef(targetId, ref);
+    const backendNodeId = await this.backendNodeIdFor(sessionId, targetId, wanted);
     const point = await this.locateElement(sessionId, backendNodeId);
     await this.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y }, sessionId);
     const info = await this.pageInfo(sessionId);
-    return { targetId, ref, ...info };
+    return { targetId, ref: label, ...info };
   }
 
   async select(
-    ref: string,
+    target: string | { ref?: string; selector?: string },
     values: string[],
     tabId?: string,
   ): Promise<{ targetId: string; ref: string; selected: string[]; title: string; url: string }> {
+    const wanted = typeof target === "string" ? { ref: target } : target;
+    const label = wanted.ref ?? wanted.selector ?? "";
     const targetId = await this.resolveTargetId(tabId);
     this.writeCurrentTargetId(targetId);
     const sessionId = await this.attach(targetId);
-    const backendNodeId = await this.resolveRef(targetId, ref);
+    const backendNodeId = await this.backendNodeIdFor(sessionId, targetId, wanted);
     await this.cdp.send("DOM.enable", {}, sessionId).catch(() => undefined);
     const resolved = await this.cdp.send<{ object?: { objectId?: string } }>(
       "DOM.resolveNode",
@@ -593,7 +641,7 @@ export class BrowserSession {
     );
     const objectId = resolved.object?.objectId;
     if (!objectId) {
-      throw new Error("Could not resolve " + ref + " to a page element. Take a fresh browser_snapshot.");
+      throw new Error("Could not resolve " + label + " to a page element. Take a fresh browser_snapshot.");
     }
     const outcome = await this.cdp.send<{
       result?: { value?: { selected?: string[]; error?: string } };
@@ -611,7 +659,7 @@ export class BrowserSession {
       throw new Error(value?.error ?? "browser_select failed: the element is not a <select>.");
     }
     const info = await this.pageInfo(sessionId);
-    return { targetId, ref, selected: value.selected ?? [], ...info };
+    return { targetId, ref: label, selected: value.selected ?? [], ...info };
   }
 
   /** Evaluates JavaScript in the page and returns its value. */
@@ -634,6 +682,91 @@ export class BrowserSession {
       );
     }
     return { targetId, value: outcome.result?.value ?? outcome.result?.description ?? null };
+  }
+
+  /** Recent console output and uncaught errors captured by the Chrome extension for this tab. */
+  async consoleMessages(
+    options: { tabId?: string; limit?: number; clear?: boolean } = {},
+  ): Promise<{ targetId: string; messages: unknown[] }> {
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const result = await this.cdp.send<{ messages?: unknown[] }>(
+      "Paperclip.getConsole",
+      { limit: options.limit ?? 100, clear: options.clear === true },
+      sessionId,
+    );
+    return { targetId, messages: result.messages ?? [] };
+  }
+
+  /** Recent network requests for this tab with status codes and failures. */
+  async networkRequests(
+    options: { tabId?: string; limit?: number; failedOnly?: boolean; clear?: boolean } = {},
+  ): Promise<{ targetId: string; requests: unknown[] }> {
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const result = await this.cdp.send<{ requests?: unknown[] }>(
+      "Paperclip.getNetwork",
+      { limit: options.limit ?? 100, failedOnly: options.failedOnly === true, clear: options.clear === true },
+      sessionId,
+    );
+    return { targetId, requests: result.requests ?? [] };
+  }
+
+  /** Reports the open JavaScript dialog for a tab, or accepts/dismisses it. */
+  async dialog(
+    options: { action?: "status" | "accept" | "dismiss"; promptText?: string; tabId?: string } = {},
+  ): Promise<{ targetId: string; dialog: unknown; handled?: string }> {
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const action = options.action ?? "status";
+    if (action === "status") {
+      const status = await this.cdp.send<{ dialog?: unknown }>("Paperclip.getDialog", {}, sessionId);
+      return { targetId, dialog: status.dialog ?? null };
+    }
+    const handled = await this.cdp.send<{ handled?: string }>(
+      "Paperclip.handleDialog",
+      { action, promptText: options.promptText },
+      sessionId,
+    );
+    return { targetId, dialog: null, handled: handled.handled ?? action };
+  }
+
+  /** Sets files on a file input (snapshot ref or CSS selector) from paths on this computer. */
+  async upload(
+    files: string[],
+    options: { ref?: string; selector?: string; tabId?: string } = {},
+  ): Promise<{ targetId: string; files: string[]; title: string; url: string }> {
+    for (const file of files) {
+      if (!fs.existsSync(file)) {
+        throw new Error("Upload file does not exist on the Paperclip host: " + file);
+      }
+    }
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const backendNodeId = await this.backendNodeIdFor(sessionId, targetId, {
+      ref: options.ref,
+      selector: options.selector,
+    });
+    await this.cdp.send("DOM.enable", {}, sessionId).catch(() => undefined);
+    await this.cdp.send("DOM.setFileInputFiles", { files, backendNodeId }, sessionId);
+    const info = await this.pageInfo(sessionId);
+    return { targetId, files, ...info };
+  }
+
+  /** Brings a tab to the front of its Chrome window. */
+  async activateTab(
+    tabId?: string,
+  ): Promise<{ targetId: string; activated: boolean; title: string; url: string }> {
+    const targetId = await this.resolveTargetId(tabId);
+    this.writeCurrentTargetId(targetId);
+    await this.cdp.send("Target.activateTarget", { targetId });
+    const sessionId = await this.attach(targetId);
+    const info = await this.pageInfo(sessionId);
+    return { targetId, activated: true, ...info };
   }
 
   async close(tabId?: string): Promise<{ targetId: string; closed: boolean }> {

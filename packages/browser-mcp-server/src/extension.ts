@@ -56,7 +56,7 @@ export async function ensureRelay(port: number): Promise<RelayStatus> {
   const running = await relayStatus(port);
   if (running) return running;
   await startRelay(port);
-  return (await relayStatus(port)) ?? { ok: true, extensionConnected: false, clients: 0 };
+  return (await relayStatus(port)) ?? { ok: true, extensionConnected: false, extensionVersion: null, clients: 0 };
 }
 
 /** Returns a CDP client whose calls the relay forwards to the Chrome extension. */

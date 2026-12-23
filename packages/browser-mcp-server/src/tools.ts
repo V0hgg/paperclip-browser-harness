@@ -185,27 +185,28 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
     ),
     makeTool(
       "browser_click",
-      "Click an element of the current page by its snapshot ref (e1, e2, ...). Take a fresh browser_snapshot after the page changes.",
+      "Click an element of the current page. Give a snapshot ref (e1, e2, ...) or a CSS selector. Take a fresh browser_snapshot after the page changes.",
       "write",
       true,
-      z.object({ ref, tabId: tabId }),
-      async ({ ref: elementRef, tabId: targetTab }) =>
-        withBrowser(async (session) => formatText(await session.click(elementRef, targetTab))),
+      z.object({ ref: ref.optional(), selector: z.string().trim().min(1).optional(), tabId: tabId }),
+      async ({ ref: elementRef, selector, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.click({ ref: elementRef, selector }, targetTab))),
     ),
     makeTool(
       "browser_type",
-      "Type text into the current page. With a ref, focuses that element first; submit presses Enter afterwards.",
+      "Type text into the current page. With a ref or CSS selector, focuses that element first; submit presses Enter afterwards.",
       "write",
       true,
       z.object({
         text: z.string().min(1),
         ref: ref.optional(),
+        selector: z.string().trim().min(1).optional(),
         submit: z.boolean().optional(),
         tabId: tabId,
       }),
-      async ({ text, ref: elementRef, submit, tabId: targetTab }) =>
+      async ({ text, ref: elementRef, selector, submit, tabId: targetTab }) =>
         withBrowser(async (session) =>
-          formatText(await session.type(text, { ref: elementRef, submit, tabId: targetTab })),
+          formatText(await session.type(text, { ref: elementRef, selector, submit, tabId: targetTab })),
         ),
     ),
     makeTool(
@@ -270,21 +271,21 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
     ),
     makeTool(
       "browser_hover",
-      "Move the mouse over an element by snapshot ref (e1, e2, ...) to reveal menus or tooltips. Take a fresh browser_snapshot afterwards if the page changed.",
+      "Move the mouse over an element by snapshot ref (e1, e2, ...) or CSS selector to reveal menus or tooltips. Take a fresh browser_snapshot afterwards if the page changed.",
       "write",
       true,
-      z.object({ ref, tabId: tabId }),
-      async ({ ref: elementRef, tabId: targetTab }) =>
-        withBrowser(async (session) => formatText(await session.hover(elementRef, targetTab))),
+      z.object({ ref: ref.optional(), selector: z.string().trim().min(1).optional(), tabId: tabId }),
+      async ({ ref: elementRef, selector, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.hover({ ref: elementRef, selector }, targetTab))),
     ),
     makeTool(
       "browser_select",
-      "Choose one or more options in a <select> element by snapshot ref. values match an option value, label or visible text. Returns the selected option values.",
+      "Choose one or more options in a <select> element by snapshot ref or CSS selector. values match an option value, label or visible text. Returns the selected option values.",
       "write",
       true,
-      z.object({ ref, values: z.array(z.string().min(1)).min(1), tabId: tabId }),
-      async ({ ref: elementRef, values, tabId: targetTab }) =>
-        withBrowser(async (session) => formatText(await session.select(elementRef, values, targetTab))),
+      z.object({ ref: ref.optional(), selector: z.string().trim().min(1).optional(), values: z.array(z.string().min(1)).min(1), tabId: tabId }),
+      async ({ ref: elementRef, selector, values, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.select({ ref: elementRef, selector }, values, targetTab))),
     ),
     makeTool(
       "browser_eval",
@@ -294,6 +295,69 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
       z.object({ expression: z.string().min(1), tabId: tabId }),
       async ({ expression, tabId: targetTab }) =>
         withBrowser(async (session) => formatText(await session.evaluateInPage(expression, targetTab))),
+    ),
+    makeTool(
+      "browser_console",
+      "Read recent console messages and uncaught errors for the tab, captured since the bridge attached to it. clear=true empties the buffer afterwards.",
+      "read",
+      true,
+      z.object({
+        tabId: tabId,
+        limit: z.number().int().positive().max(200).optional(),
+        clear: z.boolean().optional(),
+      }),
+      async ({ tabId: targetTab, limit, clear }) =>
+        withBrowser(async (session) => formatText(await session.consoleMessages({ tabId: targetTab, limit, clear }))),
+    ),
+    makeTool(
+      "browser_network",
+      "Read recent network requests for the tab with method, URL, status, type and failure text. failedOnly=true lists only failed requests. clear=true empties the buffer afterwards.",
+      "read",
+      true,
+      z.object({
+        tabId: tabId,
+        limit: z.number().int().positive().max(200).optional(),
+        failedOnly: z.boolean().optional(),
+        clear: z.boolean().optional(),
+      }),
+      async ({ tabId: targetTab, limit, failedOnly, clear }) =>
+        withBrowser(async (session) => formatText(await session.networkRequests({ tabId: targetTab, limit, failedOnly, clear }))),
+    ),
+    makeTool(
+      "browser_dialog",
+      "JavaScript alert, confirm and prompt dialogs. action status reports whether one is open; accept or dismiss answers it (promptText fills a prompt). Dialogs block the page until handled.",
+      "write",
+      true,
+      z.object({
+        action: z.enum(["status", "accept", "dismiss"]).optional(),
+        promptText: z.string().optional(),
+        tabId: tabId,
+      }),
+      async ({ action, promptText, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.dialog({ action, promptText, tabId: targetTab }))),
+    ),
+    makeTool(
+      "browser_upload",
+      "Set files on a file input (snapshot ref or CSS selector). files are absolute paths on the Paperclip host computer.",
+      "write",
+      true,
+      z.object({
+        files: z.array(z.string().min(1)).min(1),
+        ref: ref.optional(),
+        selector: z.string().trim().min(1).optional(),
+        tabId: tabId,
+      }),
+      async ({ files, ref: elementRef, selector, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.upload(files, { ref: elementRef, selector, tabId: targetTab }))),
+    ),
+    makeTool(
+      "browser_activate",
+      "Bring a tab to the front of its Chrome window so the user can see it.",
+      "write",
+      true,
+      z.object({ tabId: tabId }),
+      async ({ tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.activateTab(targetTab))),
     ),
     makeTool(
       "desktop_screenshot",

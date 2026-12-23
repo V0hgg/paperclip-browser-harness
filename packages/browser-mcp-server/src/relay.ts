@@ -21,6 +21,7 @@ export const DEFAULT_RELAY_PORT = 9333;
 export interface RelayStatus {
   ok: boolean;
   extensionConnected: boolean;
+  extensionVersion: string | null;
   clients: number;
 }
 
@@ -168,6 +169,7 @@ export interface RelayHandle {
 
 export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<RelayHandle> {
   let extension: WsConnection | null = null;
+  let extensionVersion: string | null = null;
   const clients = new Set<WsConnection>();
   const pending = new Map<string, PendingCall>();
   let callSequence = 0;
@@ -181,6 +183,11 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
   };
 
   const handleExtensionMessage = (connection: WsConnection, message: Record<string, unknown>) => {
+    if (message.type === "hello") {
+      const info = (message.info ?? {}) as Record<string, unknown>;
+      extensionVersion = typeof info.version === "string" ? info.version : null;
+      return;
+    }
     if (message.type === "ping") {
       sendJson(connection, { type: "pong" });
       return;
@@ -250,6 +257,7 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
       const status: RelayStatus = {
         ok: true,
         extensionConnected: extension !== null,
+        extensionVersion,
         clients: clients.size,
       };
       response.writeHead(200, { "content-type": "application/json" });
@@ -307,7 +315,10 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
     });
     socket.on("close", () => {
       if (role === "extension") {
-        if (extension === connection) extension = null;
+        if (extension === connection) {
+          extension = null;
+          extensionVersion = null;
+        }
         failAllPending(extensionNotConnectedMessage());
       } else {
         clients.delete(connection);
