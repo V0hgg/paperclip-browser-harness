@@ -1173,8 +1173,8 @@ importers:
         specifier: 3.2.0
         version: 3.2.0
       tldts:
-        specifier: 7.4.10
-        version: 7.4.10
+        specifier: 7.6.10
+        version: 7.6.10
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -9168,11 +9168,11 @@ packages:
     resolution: {integrity: sha512-u8KszXvGfU68hVcZpRHKG28T0krMuv2G5nDhiHaMLen/gIuFEgIJhaJuO69qjnXg5paSrbPMFfx3brNuN8eVSg==}
     engines: {node: '>=14.0.0'}
 
-  tldts-core@7.4.10:
-    resolution: {integrity: sha512-KnQjp53ZekKgm/r3l+u8kJGGzYgrWdP8+Mql7a4vijh2WE0IrZWspQj/TpTxDho/YxO+AnOZnIjQcCD+q6iJsw==}
+  tldts-core@7.6.10:
+    resolution: {integrity: sha512-vzgx1/xfJPXPeq9CsQn1iWvAAlwRiMuy62EXUNo8Sxgb5T2BHKhSt0uFLmx0OCTIECZS5qwaRz1IdolM4UneRA==}
 
-  tldts@7.4.10:
-    resolution: {integrity: sha512-GgouD1B+sWwvkaEq8vXC15DjQitxbvs12oIXELpconwm+Tg3zfcEv4jgzq3vtKverDXsg3VI8aRgNL2Nra0Iog==}
+  tldts@7.6.10:
+    resolution: {integrity: sha512-wtF8fVtodOhD/V/JmDIE9HrE1y6tTaLWlCQXHiJ3C7dMEMQqd6QPVMnY4zHlYaLwHZ27vrNSMkb2HAGgPobH7Q==}
     hasBin: true
 
   toad-cache@3.7.4:
@@ -17927,11 +17927,11 @@ snapshots:
 
   tinyspy@4.0.6: {}
 
-  tldts-core@7.4.10: {}
+  tldts-core@7.6.10: {}
 
-  tldts@7.4.10:
+  tldts@7.6.10:
     dependencies:
-      tldts-core: 7.4.10
+      tldts-core: 7.6.10
 
   toad-cache@3.7.4: {}
 
@@ -17939,7 +17939,7 @@ snapshots:
 
   tough-cookie@6.0.2:
     dependencies:
-      tldts: 7.4.10
+      tldts: 7.6.10
 
   tr46@6.0.0:
     dependencies:
