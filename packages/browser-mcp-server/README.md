@@ -162,4 +162,6 @@ See [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) for the QC checklist and 
 - browser_downloads lists recent files in your real Chrome Downloads folder (Chrome does not let chrome.debugger redirect downloads); contains/waitMs/maxAgeMs filter and wait for a finished download. Override the folder with PAPERCLIP_BROWSER_DOWNLOAD_DIR.
 - browser_pdf prints the page to PDF under <stateDir>/pdfs.
 - scripts/e2e-multi-extension.mjs verifies several Chrome profiles/extensions connected to one relay (aggregated tabs, routed calls).
+- scripts/e2e-resilience.mjs checks the relay security probes (401/403/101) and relay kill -> gateway auto-recovery; scripts/qc-soak.mjs runs the mixed-workload latency/error soak.
+- E2E_COVERAGE.md is the full coverage matrix (feature -> test -> result -> evidence) with the untested items and their reasons.
 - 27 vitest tests; E2E covers 25 browser tools (plus 4 desktop tools = 29 in the catalog).

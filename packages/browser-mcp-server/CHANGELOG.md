@@ -1,5 +1,13 @@
 # Changelog — Paperclip Browser Bridge
 
+## v1.5.2 — 2026-12-23 (full-app E2E; extension stays v1.4.0)
+
+- scripts/e2e-gateway.mjs expanded to 28 checks: all 25 browser tools plus hash navigation, multi-tab current switching, browser_open by tabId with newTab:false, non-current tab close, and error paths (invalid URL, unknown tab, non-select element, unsupported key, drag missing target, wait selector timeout, missing back-history entry). The script no longer hangs after printing PASS: it closes keep-alive fixture sockets and exits explicitly (exit 0 in 21.0 s).
+- New scripts/e2e-resilience.mjs: /client without token -> 401, web-page origin -> 403, wrong extension id -> 403, client with token -> 101, relay SIGTERM -> next gateway call auto-spawns the relay, waits for the extension reconnect and returns the tab list (5/5 PASS, 1.46 s recovery).
+- scripts/qc-soak.mjs exits cleanly after printing results (same keep-alive fix): 82 calls, 0 errors, p50 129 ms, p95 411 ms, max 417 ms.
+- E2E_COVERAGE.md: feature -> test -> result -> evidence matrix for the whole app, including explicitly untested items and reasons.
+- Verified this pass on real Chrome (extension v1.4.0): real Paperclip agent run HUN-31 using browser tools only, desktop_screenshot (5120x2880), production SPA read-only smoke, doctor 11/11, fresh clone install/typecheck/vitest/build.
+
 ## v1.5.1 — 2026-12-23 (production QC)
 
 - scripts/qc-soak.mjs: mixed read-only workload through the gateway with per-tool latency (p50/p95/max), error rate and pass thresholds. Result on real Chrome: 82 calls, 0 errors, p50 137 ms, p95 411 ms, max 415 ms.

@@ -160,6 +160,8 @@ async function main() {
     }
     serverA.close();
     serverB.close();
+    serverA.closeAllConnections?.();
+    serverB.closeAllConnections?.();
   }
 
   const allLatencies = [];
@@ -199,10 +201,13 @@ async function main() {
   if (overallMax > maxLimit) failures.push("max " + overallMax + "ms > " + maxLimit + "ms");
   if (failures.length > 0) {
     process.stdout.write("QC SOAK FAIL: " + failures.join("; ") + " (worst p95: " + worstTool + ")\n");
-    process.exitCode = 1;
   } else {
     process.stdout.write("QC SOAK PASS: errorRate 0%, p95 " + overallP95 + "ms <= " + p95Limit + "ms, max " + overallMax + "ms <= " + maxLimit + "ms\n");
   }
+  // Chrome keeps fixture sockets alive and fetch keeps gateway sockets pooled,
+  // so close them explicitly instead of waiting for idle timeouts.
+  await new Promise((resolveFlush) => process.stdout.write("", resolveFlush));
+  process.exit(failures.length > 0 ? 1 : 0);
 }
 
 main().catch((error) => {

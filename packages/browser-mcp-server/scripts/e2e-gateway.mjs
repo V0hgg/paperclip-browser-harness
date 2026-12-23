@@ -202,7 +202,9 @@ async function main() {
       await ok("browser_wait", { ms: 100 });
       const timedOut = await call("browser_wait", { text: "never-there-xyz", timeoutMs: 500 });
       expect(!timedOut.ok && timedOut.error.includes("Timed out"), "missing timeout error");
-      return "text/selector/networkIdle/ms/timeout";
+      const selectorTimeout = await call("browser_wait", { selector: "#never-there-selector", timeoutMs: 400 });
+      expect(!selectorTimeout.ok && selectorTimeout.error.includes("selector #never-there-selector"), "missing selector timeout error");
+      return "text/selector/networkIdle/ms + text/selector timeouts";
     });
 
     await check("browser_text", async () => {
@@ -448,7 +450,11 @@ async function main() {
       const reload = await ok("browser_history", { action: "reload" });
       expect(reload.title === "Page Two", "reload title");
       await ok("browser_history", { action: "back" });
-      return "click link -> back -> forward -> reload -> back";
+      const blank = await ok("browser_history", { action: "back" });
+      expect(blank.url === "about:blank", "expected initial about:blank history entry, got " + JSON.stringify(blank.url));
+      const noBack = await call("browser_history", { action: "back" });
+      expect(!noBack.ok && noBack.error.includes("no back history entry"), "history back past start should fail clearly: " + JSON.stringify(noBack.error));
+      return "click link -> back -> forward -> reload -> back -> about:blank + no-entry error";
     });
 
     await check("browser_network clear", async () => {
@@ -456,8 +462,53 @@ async function main() {
       return "cleared";
     });
 
+    await check("flows: hash + multi-tab", async () => {
+      const hashStart = Date.now();
+      const hashed = await ok("browser_open", { url: pageUrl + "#spacer", newTab: false });
+      expect(hashed.url.endsWith("#spacer"), "hash url " + hashed.url);
+      expect(Date.now() - hashStart < 2500, "hash navigation took too long: " + (Date.now() - hashStart) + "ms");
+      const hash = await ok("browser_eval", { expression: "location.hash" });
+      expect(hash.value === "#spacer", "hash value " + JSON.stringify(hash.value));
+
+      const second = await ok("browser_open", { url: pageUrl + "page2.html", newTab: true });
+      expect(second.targetId !== targetId, "second tab should have a new targetId");
+      let tabs = await ok("browser_tabs", {});
+      expect(tabs.tabs.some((tab) => tab.targetId === second.targetId && tab.current === true), "new tab should be current");
+      expect(tabs.tabs.some((tab) => tab.targetId === targetId && tab.current === false), "first tab should not be current");
+
+      const refreshed = await ok("browser_open", { tabId: targetId, url: pageUrl + "?nav=1", newTab: false });
+      expect(refreshed.targetId === targetId && refreshed.url.includes("nav=1"), "navigate existing tab failed: " + refreshed.url);
+      tabs = await ok("browser_tabs", {});
+      expect(tabs.tabs.some((tab) => tab.targetId === targetId && tab.current === true), "navigated tab should be current");
+
+      await ok("browser_activate", { tabId: second.targetId });
+      tabs = await ok("browser_tabs", {});
+      expect(tabs.tabs.some((tab) => tab.targetId === second.targetId && tab.current === true), "activate should make second tab current");
+
+      await ok("browser_close", { tabId: second.targetId });
+      tabs = await ok("browser_tabs", {});
+      expect(!tabs.tabs.some((tab) => tab.targetId === second.targetId), "second tab still listed");
+      expect(tabs.tabs.some((tab) => tab.targetId === targetId), "first tab should remain open");
+      await ok("browser_activate", { tabId: targetId });
+      return "hash open fast; new tab; open by tabId; activate; close non-current; reselect first";
+    });
+
+    await check("error paths", async () => {
+      const badUrl = await call("browser_open", { url: "file:///etc/passwd" });
+      expect(!badUrl.ok && badUrl.error.includes("only opens http, https and about:blank"), "invalid url: " + JSON.stringify(badUrl.error));
+      const unknownTab = await call("browser_snapshot", { tabId: "NOPE-TAB-ID" });
+      expect(!unknownTab.ok && unknownTab.error.includes("Unknown tab"), "unknown tab: " + JSON.stringify(unknownTab.error));
+      const notSelect = await call("browser_select", { selector: "#name", values: ["x"] });
+      expect(!notSelect.ok && notSelect.error.includes("needs a <select> element"), "not-select: " + JSON.stringify(notSelect.error));
+      const badKey = await call("browser_key", { key: "f13" });
+      expect(!badKey.ok && badKey.error.includes("Unsupported key"), "unsupported key: " + JSON.stringify(badKey.error));
+      const badDrag = await call("browser_drag", { fromSelector: "#drag-src", toSelector: "#missing-drop" });
+      expect(!badDrag.ok && badDrag.error.includes("No element matches CSS selector"), "drag missing target: " + JSON.stringify(badDrag.error));
+      return "invalid URL, unknown tab, non-select, unsupported key, drag missing target";
+    });
+
     await check("browser_close", async () => {
-      const closed = await ok("browser_close", {});
+      const closed = await ok("browser_close", { tabId: targetId });
       expect(closed.closed === true, "close echo");
       const tabs = await ok("browser_tabs", {});
       expect(!tabs.tabs.some((tab) => tab.targetId === targetId), "tab still listed after close");
@@ -473,6 +524,8 @@ async function main() {
     }
     serverA.close();
     serverB.close();
+    serverA.closeAllConnections?.();
+    serverB.closeAllConnections?.();
   }
 
   const expectedTools = [
@@ -490,7 +543,10 @@ async function main() {
   const missingTools = expectedTools.filter((tool) => !invoked.has(tool));
   process.stdout.write("Tool coverage: " + (expectedTools.length - missingTools.length) + "/" + expectedTools.length + (missingTools.length ? " (missing: " + missingTools.join(", ") + ")" : "") + "\n");
   process.stdout.write(failed === 0 && missingTools.length === 0 ? "E2E: all checks passed.\n" : "E2E: " + failed + " check(s) failed.\n");
-  process.exitCode = failed === 0 && missingTools.length === 0 ? 0 : 1;
+  // Chrome keeps fixture sockets alive and fetch keeps gateway sockets pooled,
+  // so close them explicitly instead of waiting for idle timeouts.
+  await new Promise((resolveFlush) => process.stdout.write("", resolveFlush));
+  process.exit(failed === 0 && missingTools.length === 0 ? 0 : 1);
 }
 
 main().catch((error) => {
