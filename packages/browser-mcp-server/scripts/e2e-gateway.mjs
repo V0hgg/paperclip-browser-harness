@@ -95,7 +95,13 @@ async function main() {
       try {
         return { ok: true, value: JSON.parse(content) };
       } catch {
-        return { ok: true, value: content };
+        // Image results arrive as a JSON block followed by a plain-text note line.
+        const firstLine = content.split("\n")[0];
+        try {
+          return { ok: true, value: JSON.parse(firstLine) };
+        } catch {
+          return { ok: true, value: content };
+        }
       }
     }
     return { ok: true, value: content };
@@ -128,11 +134,26 @@ async function main() {
     }
     if (!connectionId) {
       const raw = await api("GET", "/companies/" + companyId + "/tools/connections");
-      const connection = (raw?.connections || []).find(
+      const candidates = (raw?.connections || []).filter(
         (candidate) => typeof candidate.config?.templateId === "string" && candidate.config.templateId.includes("browser"),
       );
-      if (!connection) throw new Error("No browser tool connection found; run scripts/browser-bridge.mjs install first");
-      connectionId = connection.id;
+      let best = null;
+      let bestCount = -1;
+      for (const candidate of candidates) {
+        try {
+          const catalog = await api("GET", "/tool-connections/" + candidate.id + "/catalog");
+          const count = (catalog?.catalog || []).length;
+          if (count > bestCount) {
+            best = candidate;
+            bestCount = count;
+          }
+        } catch {
+          // Skip connections whose catalog cannot be read.
+        }
+      }
+      if (!best) throw new Error("No browser tool connection found; run scripts/browser-bridge.mjs install first");
+      connectionId = best.id;
+      process.stdout.write("selected connection: " + best.name + " (" + bestCount + " tools)\n");
     }
     if (!agentId) {
       const raw = await api("GET", "/companies/" + companyId + "/agents");
@@ -219,7 +240,7 @@ async function main() {
     await check("browser_key", async () => {
       await ok("browser_click", { selector: "#name" });
       const pressed = await ok("browser_key", { key: "tab" });
-      expect(pressed.pressed === "tab", "pressed echo");
+      expect(pressed.key === "tab", "pressed echo " + JSON.stringify(pressed));
       const active = await ok("browser_eval", { expression: "document.activeElement.id" });
       expect(active.value === "color", "Tab focus expected #color, got " + JSON.stringify(active.value));
       return "tab moves focus to #color";
