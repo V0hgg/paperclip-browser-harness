@@ -1,0 +1,59 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Paperclip Ext Test</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+  #spacer { height: 3000px; background: linear-gradient(#fff, #eef); }
+  #hover-target { padding: 8px; display: inline-block; background: #ddd; }
+  #hover-menu { display: none; }
+  #hover-target:hover + #hover-menu { display: block; }
+  iframe { width: 600px; height: 120px; display: block; }
+</style></head>
+<body>
+<h1>Hello Paperclip</h1>
+<button id="btn" onclick="document.getElementById('out').textContent='clicked'">Press me</button>
+<input id="name" placeholder="Your name" />
+<p id="out">idle</p>
+<p id="delayed">loading</p>
+<select id="color" aria-label="Color">
+  <option value="red">Red</option>
+  <option value="green">Green</option>
+  <option value="blue">Blue</option>
+</select>
+<div id="hover-target">Hover me</div>
+<div id="hover-menu">hover menu opened</div>
+<button id="alert-btn" onclick="alert('hello dialog')">Open alert</button>
+<button id="confirm-btn" onclick="document.getElementById('out').textContent = confirm('sure?') ? 'confirmed' : 'dismissed'">Ask confirm</button>
+<button id="prompt-btn" onclick="document.getElementById('out').textContent = (prompt('name?') || 'empty')">Ask prompt</button>
+<input id="file" type="file" aria-label="Upload file" />
+<div id="drag-src" style="width:80px;height:40px;background:#9cf;display:inline-block;">drag me</div>
+<div id="drag-dst" style="width:120px;height:60px;background:#eee;display:inline-block;margin-left:20px;">drop here</div>
+<p id="drag-out">not dropped</p>
+<iframe id="same-origin-frame" src="/frame.html"></iframe>
+<iframe id="cross-origin-frame" src="http://localhost:8766/frame2.html"></iframe>
+<a id="next" href="/page2.html">Go to page two</a>
+<div id="spacer"></div>
+<p id="bottom">bottom marker</p>
+<script>
+  window.__errors = [];
+  window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
+  setTimeout(() => { document.getElementById('delayed').textContent = 'ready-marker'; }, 800);
+  console.log('console-marker');
+  console.error('console-error-marker');
+  fetch('/missing.json').catch(() => {});
+  fetch('http://127.0.0.1:9/unreachable').catch(() => {});
+  setTimeout(() => { throw new Error('boom-marker'); }, 300);
+  setTimeout(() => { fetch('/frame.html?late=1').catch(() => {}); }, 1500);
+  document.getElementById('drag-src').addEventListener('mousedown', () => { window.__dragging = true; });
+  document.addEventListener('mouseup', (e) => {
+    const dst = document.getElementById('drag-dst');
+    const r = dst.getBoundingClientRect();
+    if (window.__dragging && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+      document.getElementById('drag-out').textContent = 'dropped';
+    }
+    window.__dragging = false;
+  });
+  localStorage.setItem('theme', 'dark');
+  sessionStorage.setItem('sid', 'abc123');
+  document.cookie = 'pc_test=1; path=/';
+</script>
+</body></html>

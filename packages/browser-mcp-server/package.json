@@ -42,7 +42,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "bridge:install": "node scripts/browser-bridge.mjs install",
-    "bridge:doctor": "node scripts/browser-bridge.mjs doctor"
+    "bridge:doctor": "node scripts/browser-bridge.mjs doctor",
+    "bridge:e2e": "node scripts/e2e-gateway.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
