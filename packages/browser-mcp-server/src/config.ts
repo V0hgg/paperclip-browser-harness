@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { defaultChromeUserDataDir } from "./profiles.js";
+import { DEFAULT_RELAY_PORT } from "./relay.js";
 
 /**
  * Operator-tunable settings for the Paperclip browser bridge. The bridge runs
@@ -27,6 +28,14 @@ export interface BrowserMcpConfig {
   profile: string | null;
   /** The user's Chrome user data directory that holds the real profiles. */
   chromeUserDataDir: string;
+  /**
+   * Drive the user's own Chrome through the Paperclip Chrome extension instead
+   * of launching a separate Chrome from a copied profile. The extension lives
+   * in the Chrome profile the user actually uses.
+   */
+  extension: boolean;
+  /** Loopback port shared by the Chrome extension and this bridge. */
+  relayPort: number;
 }
 
 export const DEFAULT_STARTUP_TIMEOUT_MS = 20_000;
@@ -57,6 +66,11 @@ function parseTimeout(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function parsePort(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 && parsed < 65536 ? parsed : fallback;
+}
+
 function argumentValue(argv: string[], flag: string): string | undefined {
   const index = argv.indexOf(flag);
   if (index >= 0 && index + 1 < argv.length) return argv[index + 1];
@@ -83,5 +97,7 @@ export function readConfigFromEnv(
     profile: profile && profile.length > 0 ? profile : null,
     chromeUserDataDir:
       env.PAPERCLIP_BROWSER_USER_DATA_DIR?.trim() || defaultChromeUserDataDir(),
+    extension: argv.includes("--extension") || parseBoolean(env.PAPERCLIP_BROWSER_EXTENSION),
+    relayPort: parsePort(env.PAPERCLIP_BROWSER_RELAY_PORT, DEFAULT_RELAY_PORT),
   };
 }

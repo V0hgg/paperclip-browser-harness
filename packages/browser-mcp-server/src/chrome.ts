@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { connectCdp, type CdpClient } from "./cdp.js";
 import { chromeProfileDir, type BrowserMcpConfig } from "./config.js";
+import { connectExtensionBrowser } from "./extension.js";
 import {
   copyChromeProfile,
   profileCopyDir,
@@ -203,6 +204,7 @@ async function ensureChromePort(config: BrowserMcpConfig): Promise<number> {
 /** Start (or reuse) the Paperclip Chrome instance and connect to its browser endpoint. */
 export async function ensureBrowser(config: BrowserMcpConfig): Promise<CdpClient> {
   fs.mkdirSync(config.stateDir, { recursive: true });
+  if (config.extension) return connectExtensionBrowser(config);
   const port = await ensureChromePort(config);
   const version = await devToolsVersion(port);
   if (!version?.webSocketDebuggerUrl) {

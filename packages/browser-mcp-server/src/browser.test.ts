@@ -80,6 +80,8 @@ function configForTempState(): BrowserMcpConfig {
     desktopEnabled: false,
     profile: null,
     chromeUserDataDir: "",
+    extension: false,
+    relayPort: 9333,
   };
 }
 

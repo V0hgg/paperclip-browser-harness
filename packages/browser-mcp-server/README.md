@@ -29,6 +29,32 @@ port to `DevToolsActivePort` in that profile, and the bridge reads it there.
 The bridge never attaches to a Chrome the user is already running, and it never
 opens the user's live Chrome user data directory for writing.
 
+## Chrome extension mode (your own Chrome)
+
+With --extension the bridge stops launching Chrome. It sends every tool call
+to the **Paperclip Browser Bridge** Chrome extension, which runs inside the
+Chrome the user already has open and drives its tabs through `chrome.debugger`.
+The agent therefore works in the user's real profile, with their existing
+tabs and signed-in sessions, and no extra Chrome window or remote-debugging
+port is created.
+
+One-time setup per Chrome profile: open `chrome://extensions`, turn on
+Developer mode, click **Load unpacked** and choose `chrome-extension/` from
+this runtime folder (default `~/.paperclip/browser-bridge-runtime/browser-mcp-server/chrome-extension`).
+Chrome keeps the unpacked extension after that, including across restarts.
+
+The bridge runs as one stdio process per tool call, so a small loopback relay
+(`dist/relay.js`, started on demand and left running) sits between the
+extension and the bridge. The extension connects as a WebSocket client to
+`ws://127.0.0.1:9333/extension`, each tool call connects to `/client`, and
+`GET /status` reports whether the extension is connected. The relay listens on
+loopback only. When the extension is not connected the tool error names the
+folder to load.
+
+Chrome shows its "started debugging this browser" bar on a tab the agent
+touches. DevTools on the same tab blocks the extension, so close DevTools for
+tabs the agent needs to drive.
+
 ## Chrome profiles
 
 Without `--profile` the bridge uses a dedicated empty Paperclip profile. With
@@ -73,6 +99,9 @@ snapshot of that tab.
 | `PAPERCLIP_BROWSER_DESKTOP` / `--no-desktop` | on | Hide the macOS desktop tools. |
 | `PAPERCLIP_BROWSER_STARTUP_TIMEOUT_MS` | 20000 | Chrome start deadline. |
 | `PAPERCLIP_BROWSER_ACTION_TIMEOUT_MS` | 20000 | Navigation and load deadline. |
+| `--extension` / `PAPERCLIP_BROWSER_EXTENSION` | off | Drive the user's own open Chrome through the Paperclip Chrome extension. |
+| `PAPERCLIP_BROWSER_RELAY_PORT` | 9333 | Loopback port shared by the extension and the bridge. |
+| `PAPERCLIP_BROWSER_EXTENSION_DIR` | runtime `chrome-extension/` folder | Folder named in the not-connected tool error. |
 
 macOS desktop tools need the process running the Paperclip server to hold
 Accessibility permission (for synthetic input through System Events) and Screen
