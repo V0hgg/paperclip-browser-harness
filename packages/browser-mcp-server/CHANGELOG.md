@@ -1,5 +1,12 @@
 # Changelog — Paperclip Browser Bridge
 
+## v1.5.1 — 2026-12-23 (production QC)
+
+- scripts/qc-soak.mjs: mixed read-only workload through the gateway with per-tool latency (p50/p95/max), error rate and pass thresholds. Result on real Chrome: 82 calls, 0 errors, p50 137 ms, p95 411 ms, max 415 ms.
+- Resilience verified: relay killed -> one gateway call auto-spawned the relay, waited for the extension reconnect and returned 29 tabs in 1.31 s.
+- Read-only production SPA smoke (workspace.sbx.oxu.dev embedding copilot.dev.oxu.dev): cross-origin iframe text included in browser_text, snapshot refs, 564 KB screenshot, 2224 DOM nodes / 108 MB heap / 566 ms load, 20 console messages.
+- PRODUCTION_READINESS.md: verification checklist, research/standards applied, known limits and prioritised next improvements.
+
 ## v1.5.0 — 2026-12-23 (bridge; extension stays v1.4.0)
 
 - Self-healing snapshot refs: refs store role, name and occurrence index; stale backend node ids are re-located in a fresh accessibility tree (detached nodes detected via DOM.resolveNode + isConnected). Removed elements raise a clear error.

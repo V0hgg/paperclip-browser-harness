@@ -1,6 +1,6 @@
 {
   "name": "@paperclipai/browser-mcp-server",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "license": "MIT",
   "homepage": "https://github.com/paperclipai/paperclip",
   "bugs": {
@@ -43,7 +43,8 @@
     "test": "vitest run",
     "bridge:install": "node scripts/browser-bridge.mjs install",
     "bridge:doctor": "node scripts/browser-bridge.mjs doctor",
-    "bridge:e2e": "node scripts/e2e-gateway.mjs"
+    "bridge:e2e": "node scripts/e2e-gateway.mjs",
+    "qc:soak": "node scripts/qc-soak.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

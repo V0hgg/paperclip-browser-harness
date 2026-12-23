@@ -149,7 +149,7 @@ and stdout.
 
 ## Installing for a new machine and security
 
-See [SETUP.md](SETUP.md) for the fresh-machine install (clone, build, load the unpacked extension, run the installer, doctor) and [SECURITY.md](SECURITY.md) for the threat model and known limits.
+See [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) for the QC checklist and known limits, [SETUP.md](SETUP.md) for the fresh-machine install (clone, build, load the unpacked extension, run the installer, doctor) and [SECURITY.md](SECURITY.md) for the threat model and known limits.
 
 - Installer / doctor: `node scripts/browser-bridge.mjs install` then `node scripts/browser-bridge.mjs doctor` (or `pnpm --filter @paperclipai/browser-mcp-server bridge:doctor`).
 - Extension v1.4.0 pins its Chrome extension ID through the public key in `chrome-extension/manifest.json`; the relay only accepts that origin (`chrome-extension://jgokjkpajkbkafhknkidmkalpibicpbn`).
