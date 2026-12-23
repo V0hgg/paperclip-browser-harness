@@ -1,3 +1,5 @@
+> **Fork notice:** This is a community fork of [paperclipai/paperclip](https://github.com/paperclipai/paperclip) (MIT License, Copyright (c) 2025 Paperclip AI, retained in LICENSE). It adds the Paperclip Browser Bridge in `packages/browser-mcp-server`: a Chrome extension plus loopback relay that lets Paperclip agents drive your own logged-in Chrome (tabs, console, network, dialogs, upload, perf, storage, tabs across profiles). Setup and security notes: [packages/browser-mcp-server/README.md](packages/browser-mcp-server/README.md).
+
 <p align="center">
   <img src="doc/assets/banner.jpg" alt="Paperclip is the app people use to manage AI agents for work." width="720" />
 </p>

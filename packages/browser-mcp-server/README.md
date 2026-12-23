@@ -29,6 +29,9 @@ it and the agent never receives raw browser credentials or Chrome debug ports.
 | `browser_dialog` | Write | Report, accept or dismiss JavaScript alert, confirm and prompt dialogs. |
 | `browser_upload` | Write | Set files on a file input from paths on the Paperclip host. |
 | `browser_activate` | Write | Bring a tab to the front of its Chrome window. |
+| `browser_perf` | Read | Chrome performance counters plus navigation timing for the tab. |
+| `browser_storage` | Write | Cookies, localStorage or sessionStorage of the current page. |
+| `browser_drag` | Write | Drag the mouse from one element to another (refs or CSS selectors). |
 | `desktop_screenshot` | Read | macOS screen capture. |
 | `desktop_click`, `desktop_type`, `desktop_key` | Write | macOS synthetic input. |
 
@@ -132,3 +135,12 @@ all-black image.
 
 The server speaks the stdio MCP protocol: newline-delimited JSON-RPC on stdin
 and stdout.
+
+## Production notes (v1.3)
+
+- Extension options: right-click the Paperclip Browser Bridge extension > Options to change the relay port (default 9333). The extension reconnects automatically.
+- Multi-profile: every Chrome profile that loads the extension connects to the same relay; browser_tabs lists tabs from all of them and calls are routed to the profile that owns the tab.
+- Relay security: the relay listens on 127.0.0.1 only, refuses non chrome-extension Origin upgrades with 403, and requires a per-install token on /client connections. The token is created on first relay start in ~/.paperclip/browser-bridge-relay-token (mode 0600); the bridge reads it automatically. Set PAPERCLIP_BROWSER_RELAY_AUTH=0 only for local debugging.
+- Extension path in errors is resolved relative to the installed package (dist/../chrome-extension), so it works from any install directory; PAPERCLIP_BROWSER_EXTENSION_DIR overrides it.
+- browser_text includes iframe content: same-origin frames through the page, cross-origin frames through chrome.scripting allFrames.
+- browser_network detail=true returns request/response headers and postData (values can be sensitive). networkIdle wait uses the extension request counter.

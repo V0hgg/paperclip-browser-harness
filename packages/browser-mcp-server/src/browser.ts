@@ -288,7 +288,10 @@ export class BrowserSession {
     const targetId = await this.resolveTargetId(tabId);
     this.writeCurrentTargetId(targetId);
     const sessionId = await this.attach(targetId);
-    const text = (await this.evaluate<string>(sessionId, PAGE_TEXT_EXPRESSION)) ?? "";
+    let text = (await this.evaluate<string>(sessionId, PAGE_TEXT_EXPRESSION)) ?? "";
+    for (const frameText of await this.frameTexts(sessionId)) {
+      if (!text.includes(frameText)) text = text.length > 0 ? text + "\n" + frameText : frameText;
+    }
     const truncated = text.length > maxChars;
     const info = await this.pageInfo(sessionId);
     return {
@@ -560,6 +563,7 @@ export class BrowserSession {
     text?: string;
     selector?: string;
     ms?: number;
+    networkIdle?: boolean;
     timeoutMs?: number;
     tabId?: string;
   }): Promise<{ targetId: string; waitedMs: number; title: string; url: string }> {
@@ -567,6 +571,31 @@ export class BrowserSession {
     this.writeCurrentTargetId(targetId);
     const sessionId = await this.attach(targetId);
     const started = Date.now();
+    if (options.networkIdle && !options.text && !options.selector) {
+      const idleTimeout = Math.min(options.timeoutMs ?? 10_000, 60_000);
+      const deadline = Date.now() + idleTimeout;
+      for (;;) {
+        const snapshot = await this.cdp.send<{ inflight?: number; lastActivityAt?: number | null }>(
+          "Paperclip.getNetwork",
+          { limit: 1 },
+          sessionId,
+        );
+        const inflight = snapshot.inflight ?? 0;
+        const lastActivityAt = snapshot.lastActivityAt ?? 0;
+        if (inflight === 0 && Date.now() - lastActivityAt >= 500) {
+          const info = await this.pageInfo(sessionId);
+          return { targetId, waitedMs: Date.now() - started, ...info };
+        }
+        if (Date.now() >= deadline) {
+          const info = await this.pageInfo(sessionId);
+          throw new Error(
+            "Timed out after " + idleTimeout + " ms waiting for network idle on " + info.url +
+              " (" + inflight + " request(s) still in flight)",
+          );
+        }
+        await delay(150);
+      }
+    }
     if (options.ms && !options.text && !options.selector) {
       await delay(Math.min(options.ms, 60_000));
       const info = await this.pageInfo(sessionId);
@@ -584,7 +613,11 @@ export class BrowserSession {
         " return parts.join('\\n').includes(text); })()";
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      const found = await this.evaluate<boolean>(sessionId, expression);
+      let found = await this.evaluate<boolean>(sessionId, expression);
+      if (found !== true && options.text && !options.selector) {
+        const frames = await this.frameTexts(sessionId);
+        found = frames.some((frameText) => frameText.includes(options.text ?? ""));
+      }
       if (found === true) {
         const info = await this.pageInfo(sessionId);
         return { targetId, waitedMs: Date.now() - started, ...info };
@@ -701,14 +734,27 @@ export class BrowserSession {
 
   /** Recent network requests for this tab with status codes and failures. */
   async networkRequests(
-    options: { tabId?: string; limit?: number; failedOnly?: boolean; clear?: boolean } = {},
+    options: {
+      tabId?: string;
+      limit?: number;
+      failedOnly?: boolean;
+      clear?: boolean;
+      urlContains?: string;
+      detail?: boolean;
+    } = {},
   ): Promise<{ targetId: string; requests: unknown[] }> {
     const targetId = await this.resolveTargetId(options.tabId);
     this.writeCurrentTargetId(targetId);
     const sessionId = await this.attach(targetId);
     const result = await this.cdp.send<{ requests?: unknown[] }>(
       "Paperclip.getNetwork",
-      { limit: options.limit ?? 100, failedOnly: options.failedOnly === true, clear: options.clear === true },
+      {
+        limit: options.limit ?? 100,
+        failedOnly: options.failedOnly === true,
+        clear: options.clear === true,
+        urlContains: options.urlContains,
+        detail: options.detail === true,
+      },
       sessionId,
     );
     return { targetId, requests: result.requests ?? [] };
@@ -793,6 +839,155 @@ export class BrowserSession {
     const sessionId = await this.attach(targetId);
     const info = await this.pageInfo(sessionId);
     return { targetId, activated: true, ...info };
+  }
+
+  private async frameTexts(sessionId: string): Promise<string[]> {
+    try {
+      const result = await this.cdp.send<{ frames?: Array<{ text?: string }> }>(
+        "Paperclip.getAllFramesText",
+        {},
+        sessionId,
+      );
+      return (result.frames ?? [])
+        .map((frame) => (frame.text ?? "").trim())
+        .filter((text) => text.length > 0);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Performance counters and navigation timing for a tab. */
+  async perf(tabId?: string): Promise<Record<string, unknown>> {
+    const targetId = await this.resolveTargetId(tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    await this.cdp.send("Performance.enable", {}, sessionId).catch(() => undefined);
+    const result = await this.cdp.send<{ metrics?: Array<{ name: string; value: number }> }>(
+      "Performance.getMetrics",
+      {},
+      sessionId,
+    );
+    const metrics: Record<string, number> = {};
+    for (const metric of result.metrics ?? []) metrics[metric.name] = metric.value;
+    const timing =
+      (await this.evaluate<Record<string, unknown> | null>(
+        sessionId,
+        "(() => {" +
+          " const out = {};" +
+          " const navigation = performance.getEntriesByType('navigation')[0];" +
+          " if (navigation) {" +
+          "  out.domContentLoadedMs = Math.round(navigation.domContentLoadedEventEnd);" +
+          "  out.loadMs = Math.round(navigation.loadEventEnd);" +
+          "  out.ttfbMs = Math.round(navigation.responseStart);" +
+          "  out.transferSize = navigation.transferSize;" +
+          " }" +
+          " for (const entry of performance.getEntriesByType('paint')) out[entry.name] = Math.round(entry.startTime);" +
+          " out.domNodes = document.getElementsByTagName('*').length;" +
+          " return out;" +
+          "})()",
+      )) ?? {};
+    const info = await this.pageInfo(sessionId);
+    return { targetId, metrics, timing, ...info };
+  }
+
+  /** Reads cookies for the current page or its local/session storage. */
+  async storage(
+    options: { kind?: "cookies" | "local" | "session"; clear?: boolean; tabId?: string } = {},
+  ): Promise<Record<string, unknown>> {
+    const kind = options.kind ?? "cookies";
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const info = await this.pageInfo(sessionId);
+    if (kind === "cookies") {
+      const list = await this.cdp.send<{ cookies?: Array<Record<string, unknown>> }>(
+        "Network.getCookies",
+        { urls: [info.url] },
+        sessionId,
+      );
+      const cookies = (list.cookies ?? []).map((cookie) => ({
+        name: cookie.name,
+        value: cookie.value,
+        domain: cookie.domain,
+        path: cookie.path,
+        expires: cookie.expires,
+        httpOnly: cookie.httpOnly,
+        secure: cookie.secure,
+        sameSite: cookie.sameSite,
+        session: cookie.session,
+      }));
+      return { targetId, kind, cookies, ...info };
+    }
+    const storageName = kind === "local" ? "localStorage" : "sessionStorage";
+    const expression =
+      "(() => { const store = window." +
+      storageName +
+      "; const entries = {}; for (let index = 0; index < store.length; index++) { const key = store.key(index); entries[key] = String(store.getItem(key) ?? '').slice(0, 500); }" +
+      (options.clear ? " store.clear();" : "") +
+      " return entries; })()";
+    const entries = (await this.evaluate<Record<string, string>>(sessionId, expression)) ?? {};
+    return { targetId, kind, entries, cleared: options.clear === true, ...info };
+  }
+
+  /** Drags the mouse from one element to another (both refs or CSS selectors). */
+  async drag(
+    options: {
+      fromRef?: string;
+      fromSelector?: string;
+      toRef?: string;
+      toSelector?: string;
+      tabId?: string;
+    },
+  ): Promise<Record<string, unknown>> {
+    if (!options.fromRef && !options.fromSelector) {
+      throw new Error("browser_drag needs fromRef or fromSelector.");
+    }
+    if (!options.toRef && !options.toSelector) {
+      throw new Error("browser_drag needs toRef or toSelector.");
+    }
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const fromId = await this.backendNodeIdFor(sessionId, targetId, {
+      ref: options.fromRef,
+      selector: options.fromSelector,
+    });
+    const toId = await this.backendNodeIdFor(sessionId, targetId, {
+      ref: options.toRef,
+      selector: options.toSelector,
+    });
+    const fromBox = await this.cdp.send<BoxModel>("DOM.getBoxModel", { backendNodeId: fromId }, sessionId);
+    const toBox = await this.cdp.send<BoxModel>("DOM.getBoxModel", { backendNodeId: toId }, sessionId);
+    const quadCenter = (quad: number[]) => ({
+      x: (quad[0] + quad[2] + quad[4] + quad[6]) / 4,
+      y: (quad[1] + quad[3] + quad[5] + quad[7]) / 4,
+    });
+    const from = quadCenter(fromBox.model.content);
+    const to = quadCenter(toBox.model.content);
+    await this.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x, y: from.y }, sessionId);
+    await this.cdp.send(
+      "Input.dispatchMouseEvent",
+      { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 },
+      sessionId,
+    );
+    const steps = 6;
+    for (let step = 1; step <= steps; step++) {
+      const x = from.x + ((to.x - from.x) * step) / steps;
+      const y = from.y + ((to.y - from.y) * step) / steps;
+      await this.cdp.send(
+        "Input.dispatchMouseEvent",
+        { type: "mouseMoved", x, y, button: "left", buttons: 1 },
+        sessionId,
+      );
+      await delay(30);
+    }
+    await this.cdp.send(
+      "Input.dispatchMouseEvent",
+      { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 },
+      sessionId,
+    );
+    const info = await this.pageInfo(sessionId);
+    return { targetId, from, to, ...info };
   }
 
   async close(tabId?: string): Promise<{ targetId: string; closed: boolean }> {

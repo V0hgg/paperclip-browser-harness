@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectCdp, type CdpClient } from "./cdp.js";
 import type { BrowserMcpConfig } from "./config.js";
-import type { RelayStatus } from "./relay.js";
+import { DEFAULT_TOKEN_FILE, type RelayStatus } from "./relay.js";
 
 /**
  * Connects the bridge to the Paperclip Chrome extension through the local
@@ -56,12 +57,24 @@ export async function ensureRelay(port: number): Promise<RelayStatus> {
   const running = await relayStatus(port);
   if (running) return running;
   await startRelay(port);
-  return (await relayStatus(port)) ?? { ok: true, extensionConnected: false, extensionVersion: null, clients: 0 };
+  return (await relayStatus(port)) ?? { ok: true, extensionConnected: false, extensionVersion: null, extensions: 0, clients: 0 };
+}
+
+function readRelayToken(): string | null {
+  const tokenFile = process.env.PAPERCLIP_BROWSER_RELAY_TOKEN_FILE?.trim() || DEFAULT_TOKEN_FILE;
+  try {
+    const token = fs.readFileSync(tokenFile, "utf8").trim();
+    return token.length > 0 ? token : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Returns a CDP client whose calls the relay forwards to the Chrome extension. */
 export async function connectExtensionBrowser(config: BrowserMcpConfig): Promise<CdpClient> {
   await ensureRelay(config.relayPort);
-  return connectCdp("ws://127.0.0.1:" + config.relayPort + "/client");
+  const token = readRelayToken();
+  const query = token ? "?token=" + encodeURIComponent(token) : "";
+  return connectCdp("ws://127.0.0.1:" + config.relayPort + "/client" + query);
 }
 

@@ -152,7 +152,7 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
     ),
     makeTool(
       "browser_text",
-      "Read the visible text of the current page.",
+      "Read the visible text of the current page, including content inside iframes (cross-origin frames when the extension allows it).",
       "read",
       true,
       z.object({
@@ -254,19 +254,20 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
     ),
     makeTool(
       "browser_wait",
-      "Wait until text or a CSS selector appears on the page, or for a fixed number of milliseconds. Use after actions that trigger loading or rendering in single-page apps. Give text, selector or ms; timeoutMs defaults to 10000.",
+      "Wait until text or a CSS selector appears on the page, until network activity goes idle (networkIdle=true: no request in flight for 500 ms), or for a fixed number of milliseconds. Use after actions that trigger loading or rendering in single-page apps. Give text, selector, networkIdle or ms; timeoutMs defaults to 10000.",
       "read",
       true,
       z.object({
         text: z.string().min(1).optional(),
         selector: z.string().min(1).optional(),
         ms: z.number().int().positive().max(60000).optional(),
+        networkIdle: z.boolean().optional(),
         timeoutMs: z.number().int().positive().max(60000).optional(),
         tabId: tabId,
       }),
-      async ({ text, selector, ms, timeoutMs, tabId: targetTab }) =>
+      async ({ text, selector, ms, networkIdle, timeoutMs, tabId: targetTab }) =>
         withBrowser(async (session) =>
-          formatText(await session.wait({ text, selector, ms, timeoutMs, tabId: targetTab })),
+          formatText(await session.wait({ text, selector, ms, networkIdle, timeoutMs, tabId: targetTab })),
         ),
     ),
     makeTool(
@@ -311,17 +312,21 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
     ),
     makeTool(
       "browser_network",
-      "Read recent network requests for the tab with method, URL, status, type and failure text. failedOnly=true lists only failed requests. clear=true empties the buffer afterwards.",
+      "Read recent network requests for the tab with method, URL, status, type and failure text. failedOnly=true lists only failed requests; urlContains filters by URL substring; detail=true adds request and response headers and postData. clear=true empties the buffer afterwards.",
       "read",
       true,
       z.object({
         tabId: tabId,
         limit: z.number().int().positive().max(200).optional(),
         failedOnly: z.boolean().optional(),
+        urlContains: z.string().min(1).optional(),
+        detail: z.boolean().optional(),
         clear: z.boolean().optional(),
       }),
-      async ({ tabId: targetTab, limit, failedOnly, clear }) =>
-        withBrowser(async (session) => formatText(await session.networkRequests({ tabId: targetTab, limit, failedOnly, clear }))),
+      async ({ tabId: targetTab, limit, failedOnly, urlContains, detail, clear }) =>
+        withBrowser(async (session) =>
+          formatText(await session.networkRequests({ tabId: targetTab, limit, failedOnly, urlContains, detail, clear })),
+        ),
     ),
     makeTool(
       "browser_dialog",
@@ -358,6 +363,45 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
       z.object({ tabId: tabId }),
       async ({ tabId: targetTab }) =>
         withBrowser(async (session) => formatText(await session.activateTab(targetTab))),
+    ),
+    makeTool(
+      "browser_perf",
+      "Read performance data for the tab: Chrome counters (JSHeapUsedSize, Nodes, Documents, LayoutCount, RecalcStyleCount, LayoutDuration, RecalcStyleDuration, ScriptDuration, TaskDuration, JSEventListeners, ...) plus navigation timing (ttfbMs, domContentLoadedMs, loadMs, first-paint, domNodes).",
+      "read",
+      true,
+      z.object({ tabId: tabId }),
+      async ({ tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.perf(targetTab))),
+    ),
+    makeTool(
+      "browser_storage",
+      "Read cookies for the current page, or its localStorage / sessionStorage entries. kind defaults to cookies. clear=true empties local or session storage afterwards (cookies are read-only). Values can contain session data; treat them as sensitive.",
+      "write",
+      true,
+      z.object({
+        kind: z.enum(["cookies", "local", "session"]).optional(),
+        clear: z.boolean().optional(),
+        tabId: tabId,
+      }),
+      async ({ kind, clear, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.storage({ kind, clear, tabId: targetTab }))),
+    ),
+    makeTool(
+      "browser_drag",
+      "Drag the mouse from one element to another. Give fromRef/fromSelector and toRef/toSelector; both elements should be visible in the viewport (scroll first if needed).",
+      "write",
+      true,
+      z.object({
+        fromRef: ref.optional(),
+        fromSelector: z.string().trim().min(1).optional(),
+        toRef: ref.optional(),
+        toSelector: z.string().trim().min(1).optional(),
+        tabId: tabId,
+      }),
+      async ({ fromRef, fromSelector, toRef, toSelector, tabId: targetTab }) =>
+        withBrowser(async (session) =>
+          formatText(await session.drag({ fromRef, fromSelector, toRef, toSelector, tabId: targetTab })),
+        ),
     ),
     makeTool(
       "desktop_screenshot",

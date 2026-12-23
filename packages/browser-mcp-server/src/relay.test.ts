@@ -144,5 +144,86 @@ describe("browser relay", () => {
     });
     expect(status).toBe(403);
   });
-});
 
+  function rawUpgradeStatus(port: number, path: string, origin?: string): Promise<number> {
+    return new Promise<number>((resolveStatus, rejectStatus) => {
+      const headers: Record<string, string> = {
+        Connection: "Upgrade",
+        Upgrade: "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+      };
+      if (origin) headers.Origin = origin;
+      const request = http.request({ host: "127.0.0.1", port, path, headers });
+      request.on("response", (response) => {
+        response.resume();
+        resolveStatus(response.statusCode ?? 0);
+      });
+      request.on("upgrade", () => rejectStatus(new Error("upgrade should have been refused")));
+      request.on("error", rejectStatus);
+      request.end();
+    });
+  }
+
+  it("requires the install token on /client connections when configured", async () => {
+    const relay = await startRelayServer(0, { token: "test-token-0123456789" });
+    handles.push(relay);
+    expect(await rawUpgradeStatus(relay.port, "/client")).toBe(401);
+    expect(await rawUpgradeStatus(relay.port, "/client?token=wrong-token-0123456789")).toBe(401);
+
+    const client = await connect("ws://127.0.0.1:" + relay.port + "/client?token=test-token-0123456789");
+    client.send({ id: 1, method: "Target.getTargets", params: {} });
+    const reply = await client.nextMessage();
+    expect(reply.id).toBe(1);
+    expect((reply.error as { message?: string }).message).toContain("not connected");
+    client.close();
+  });
+
+  it("aggregates tabs across extensions and routes calls to the owning extension", async () => {
+    const relay = await startRelayServer(0);
+    handles.push(relay);
+    const extA = await connect("ws://127.0.0.1:" + relay.port + "/extension");
+    extA.send({ type: "hello", info: { version: "1.3.0" } });
+    const refreshA = await extA.nextMessage();
+    expect(refreshA.method).toBe("Target.getTargets");
+    extA.send({ type: "result", id: refreshA.id, result: { targetInfos: [{ targetId: "tab-A" }] } });
+
+    const extB = await connect("ws://127.0.0.1:" + relay.port + "/extension");
+    extB.send({ type: "hello", info: { version: "1.3.0" } });
+    const refreshB = await extB.nextMessage();
+    extB.send({ type: "result", id: refreshB.id, result: { targetInfos: [{ targetId: "tab-B" }] } });
+
+    const client = await connect("ws://127.0.0.1:" + relay.port + "/client");
+    client.send({ id: 1, method: "Target.getTargets", params: {} });
+    const [callA, callB] = await Promise.all([extA.nextMessage(), extB.nextMessage()]);
+    extA.send({
+      type: "result",
+      id: callA.id,
+      result: { targetInfos: [{ targetId: "tab-A", type: "page", url: "https://a.test/", title: "A" }] },
+    });
+    extB.send({
+      type: "result",
+      id: callB.id,
+      result: { targetInfos: [{ targetId: "tab-B", type: "page", url: "https://b.test/", title: "B" }] },
+    });
+    const tabsReply = await client.nextMessage();
+    expect(tabsReply.id).toBe(1);
+    const targetIds = ((tabsReply.result as { targetInfos: Array<{ targetId: string }> }).targetInfos).map(
+      (info) => info.targetId,
+    );
+    expect(targetIds.sort()).toEqual(["tab-A", "tab-B"]);
+
+    client.send({ id: 2, method: "Runtime.evaluate", params: { expression: "1" }, sessionId: "tab-B" });
+    const routed = await extB.nextMessage();
+    expect(routed.method).toBe("Runtime.evaluate");
+    expect(routed.sessionId).toBe("tab-B");
+    extB.send({ type: "result", id: routed.id, result: { result: { value: 1 } } });
+    const evalReply = await client.nextMessage();
+    expect(evalReply.id).toBe(2);
+    expect(evalReply.result).toEqual({ result: { value: 1 } });
+
+    extA.close();
+    extB.close();
+    client.close();
+  });
+});

@@ -1,41 +1,52 @@
 #!/usr/bin/env node
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
  * Local relay between the Paperclip Chrome extension and the browser bridge.
  *
  * The browser bridge runs one stdio MCP process per tool call, so neither the
  * extension nor a single tool call can hold the other's connection. The relay
- * is a long-lived loopback process that stays up: the extension opens a
- * WebSocket to /extension, every tool call opens one to /client, and the relay
- * forwards Chrome DevTools Protocol style messages between them.
+ * is a long-lived loopback process that stays up: each Chrome profile running
+ * the extension opens a WebSocket to /extension, every tool call opens one to
+ * /client, and the relay forwards Chrome DevTools Protocol style messages
+ * between them.
+ *
+ * Security: the relay only listens on 127.0.0.1. Extension upgrades must come
+ * from a chrome-extension:// origin (a web page cannot connect), and /client
+ * upgrades must present the per-install token stored in the token file.
  */
 
 export const DEFAULT_RELAY_PORT = 9333;
+export const DEFAULT_TOKEN_FILE = path.join(
+  os.homedir(),
+  ".paperclip",
+  "browser-bridge-relay-token",
+);
 
 export interface RelayStatus {
   ok: boolean;
   extensionConnected: boolean;
   extensionVersion: string | null;
+  extensions: number;
   clients: number;
+}
+
+export interface RelayOptions {
+  /** Required token for /client connections. null disables the check (tests, local debugging). */
+  token?: string | null;
 }
 
 /** Folder the user loads into Chrome once via chrome://extensions > Load unpacked. */
 export function extensionDirectory(): string {
   return (
     process.env.PAPERCLIP_BROWSER_EXTENSION_DIR?.trim() ||
-    path.join(
-      os.homedir(),
-      ".paperclip",
-      "browser-bridge-runtime",
-      "browser-mcp-server",
-      "chrome-extension",
-    )
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "chrome-extension")
   );
 }
 
@@ -49,6 +60,28 @@ export function extensionNotConnectedMessage(): string {
   );
 }
 
+/** Reads the relay token, creating a random one in a 0600 file on first run. */
+export function ensureRelayToken(
+  tokenFile: string = process.env.PAPERCLIP_BROWSER_RELAY_TOKEN_FILE?.trim() || DEFAULT_TOKEN_FILE,
+): string | null {
+  if (process.env.PAPERCLIP_BROWSER_RELAY_AUTH === "0") return null;
+  try {
+    const existing = fs.readFileSync(tokenFile, "utf8").trim();
+    if (existing.length >= 16) return existing;
+  } catch {
+    // No token yet; create one below.
+  }
+  try {
+    fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+    const token = crypto.randomBytes(24).toString("hex");
+    fs.writeFileSync(tokenFile, token + "\n", { mode: 0o600 });
+    fs.chmodSync(tokenFile, 0o600);
+    return token;
+  } catch {
+    return null;
+  }
+}
+
 type Role = "extension" | "client";
 
 interface WsConnection {
@@ -59,9 +92,19 @@ interface WsConnection {
   fragmentActive: boolean;
 }
 
-interface PendingCall {
-  client: WsConnection;
-  originalId: unknown;
+interface ExtensionInfo {
+  version: string | null;
+  port: number | null;
+}
+
+interface ExtReply {
+  result?: Record<string, unknown>;
+  error?: { message?: string };
+}
+
+interface ExtensionCall {
+  conn: WsConnection;
+  resolve: (reply: ExtReply) => void;
   timer: NodeJS.Timeout;
 }
 
@@ -167,25 +210,97 @@ export interface RelayHandle {
   close(): Promise<void>;
 }
 
-export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<RelayHandle> {
-  let extension: WsConnection | null = null;
-  let extensionVersion: string | null = null;
+export function startRelayServer(
+  port: number = DEFAULT_RELAY_PORT,
+  options: RelayOptions = {},
+): Promise<RelayHandle> {
+  const token = options.token ?? null;
+  const extensions = new Set<WsConnection>();
+  const extensionInfo = new Map<WsConnection, ExtensionInfo>();
   const clients = new Set<WsConnection>();
-  const pending = new Map<string, PendingCall>();
+  const ownerByTarget = new Map<string, WsConnection>();
+  const extensionCalls = new Map<string, ExtensionCall>();
   let callSequence = 0;
+  let lastActiveExtension: WsConnection | null = null;
 
-  const failAllPending = (message: string) => {
-    for (const [callId, call] of pending) {
+  const failExtensionCalls = (conn: WsConnection, message: string) => {
+    for (const [callId, call] of extensionCalls) {
+      if (call.conn !== conn) continue;
       clearTimeout(call.timer);
-      pending.delete(callId);
-      sendJson(call.client, { id: call.originalId, error: { message } });
+      extensionCalls.delete(callId);
+      call.resolve({ error: { message } });
     }
+  };
+
+  const forwardToExtension = (
+    conn: WsConnection,
+    method: string,
+    params: Record<string, unknown>,
+    sessionId?: string,
+  ): Promise<ExtReply> => {
+    return new Promise((resolveCall) => {
+      if (!extensions.has(conn)) {
+        resolveCall({ error: { message: extensionNotConnectedMessage() } });
+        return;
+      }
+      const callId = "ext-" + ++callSequence;
+      const timer = setTimeout(() => {
+        if (!extensionCalls.delete(callId)) return;
+        resolveCall({
+          error: {
+            message: "Chrome extension did not answer within " + CALL_TIMEOUT_MS / 1000 + " seconds.",
+          },
+        });
+      }, CALL_TIMEOUT_MS);
+      timer.unref?.();
+      extensionCalls.set(callId, {
+        conn,
+        timer,
+        resolve: (reply) => {
+          clearTimeout(timer);
+          resolveCall(reply);
+        },
+      });
+      sendJson(conn, { type: "call", id: callId, method, params, sessionId });
+    });
+  };
+
+  const refreshTargetsFor = (conn: WsConnection) => {
+    void forwardToExtension(conn, "Target.getTargets", {}).then((reply) => {
+      if (reply.error) return;
+      const infos = (reply.result?.targetInfos as Array<{ targetId?: string }>) ?? [];
+      for (const info of infos) {
+        if (info && typeof info.targetId === "string") ownerByTarget.set(info.targetId, conn);
+      }
+    });
+  };
+
+  const pickOwner = (params: Record<string, unknown>, sessionId: unknown): WsConnection | undefined => {
+    const hint =
+      typeof params.targetId === "string"
+        ? params.targetId
+        : typeof sessionId === "string"
+          ? sessionId
+          : undefined;
+    if (hint) {
+      const owner = ownerByTarget.get(hint);
+      if (owner && extensions.has(owner)) return owner;
+    }
+    if (lastActiveExtension && extensions.has(lastActiveExtension)) return lastActiveExtension;
+    let fallback: WsConnection | undefined;
+    for (const extension of extensions) fallback = extension;
+    return fallback;
   };
 
   const handleExtensionMessage = (connection: WsConnection, message: Record<string, unknown>) => {
     if (message.type === "hello") {
       const info = (message.info ?? {}) as Record<string, unknown>;
-      extensionVersion = typeof info.version === "string" ? info.version : null;
+      extensionInfo.set(connection, {
+        version: typeof info.version === "string" ? info.version : null,
+        port: typeof info.port === "number" ? info.port : null,
+      });
+      lastActiveExtension = connection;
+      refreshTargetsFor(connection);
       return;
     }
     if (message.type === "ping") {
@@ -198,46 +313,67 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
       return;
     }
     if (message.type === "result") {
-      const callId = String(message.id);
-      const call = pending.get(callId);
+      const call = extensionCalls.get(String(message.id));
       if (!call) return;
-      pending.delete(callId);
-      clearTimeout(call.timer);
-      if (message.error) {
-        sendJson(call.client, { id: call.originalId, error: message.error });
-      } else {
-        sendJson(call.client, { id: call.originalId, result: message.result ?? {} });
-      }
+      extensionCalls.delete(String(message.id));
+      call.resolve({
+        ...(message.error ? { error: message.error as { message?: string } } : {}),
+        ...(message.error ? {} : { result: (message.result ?? {}) as Record<string, unknown> }),
+      });
     }
   };
 
-  const handleClientMessage = (connection: WsConnection, message: Record<string, unknown>) => {
+  const handleClientMessage = async (connection: WsConnection, message: Record<string, unknown>) => {
     const id = message.id;
-    if (!extension) {
+    const method = typeof message.method === "string" ? message.method : "";
+    const params = (message.params ?? {}) as Record<string, unknown>;
+    const sessionId = typeof message.sessionId === "string" ? message.sessionId : undefined;
+    if (extensions.size === 0) {
       sendJson(connection, { id, error: { message: extensionNotConnectedMessage() } });
       return;
     }
-    const callId = "call-" + ++callSequence;
-    const timer = setTimeout(() => {
-      const call = pending.get(callId);
-      if (!call) return;
-      pending.delete(callId);
-      sendJson(call.client, {
-        id: call.originalId,
-        error: {
-          message: "Chrome extension did not answer within " + CALL_TIMEOUT_MS / 1000 + " seconds.",
-        },
+    if (method === "Target.getTargets") {
+      const conns = [...extensions];
+      const replies = await Promise.all(
+        conns.map((conn) => forwardToExtension(conn, method, params, sessionId)),
+      );
+      const targetInfos: unknown[] = [];
+      let firstError: { message?: string } | undefined;
+      replies.forEach((reply, index) => {
+        if (reply.error) {
+          firstError = firstError ?? reply.error;
+          return;
+        }
+        const infos = (reply.result?.targetInfos as unknown[]) ?? [];
+        for (const info of infos) {
+          const targetId = (info as { targetId?: string })?.targetId;
+          if (typeof targetId === "string") ownerByTarget.set(targetId, conns[index]);
+          targetInfos.push(info);
+        }
       });
-    }, CALL_TIMEOUT_MS);
-    timer.unref?.();
-    pending.set(callId, { client: connection, originalId: id, timer });
-    sendJson(extension, {
-      type: "call",
-      id: callId,
-      method: message.method,
-      params: message.params ?? {},
-      sessionId: message.sessionId,
-    });
+      if (targetInfos.length === 0 && firstError) {
+        sendJson(connection, { id, error: firstError });
+      } else {
+        sendJson(connection, { id, result: { targetInfos } });
+      }
+      return;
+    }
+    const owner = pickOwner(params, sessionId);
+    if (!owner) {
+      sendJson(connection, { id, error: { message: extensionNotConnectedMessage() } });
+      return;
+    }
+    lastActiveExtension = owner;
+    const reply = await forwardToExtension(owner, method, params, sessionId);
+    if (reply.error) {
+      sendJson(connection, { id, error: reply.error });
+      return;
+    }
+    const created = reply.result?.targetId;
+    if (method === "Target.createTarget" && typeof created === "string") {
+      ownerByTarget.set(created, owner);
+    }
+    sendJson(connection, { id, result: reply.result ?? {} });
   };
 
   const handleMessage = (connection: WsConnection, raw: string) => {
@@ -249,15 +385,19 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
     }
     if (!message || typeof message !== "object") return;
     if (connection.role === "extension") handleExtensionMessage(connection, message);
-    else handleClientMessage(connection, message);
+    else void handleClientMessage(connection, message);
   };
 
   const server = http.createServer((request, response) => {
-    if (request.url === "/status") {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    if (pathname === "/status") {
+      let version: string | null = null;
+      for (const info of extensionInfo.values()) if (info.version) version = info.version;
       const status: RelayStatus = {
         ok: true,
-        extensionConnected: extension !== null,
-        extensionVersion,
+        extensionConnected: extensions.size > 0,
+        extensionVersion: version,
+        extensions: extensions.size,
         clients: clients.size,
       };
       response.writeHead(200, { "content-type": "application/json" });
@@ -269,21 +409,32 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
   });
 
   server.on("upgrade", (request, socket) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const role: Role | null =
-      request.url === "/extension" ? "extension" : request.url === "/client" ? "client" : null;
+      url.pathname === "/extension" ? "extension" : url.pathname === "/client" ? "client" : null;
     const key = request.headers["sec-websocket-key"];
     if (!role || typeof key !== "string") {
       socket.destroy();
       return;
     }
     // Browser pages always send an Origin header. Only the Chrome extension
-    // (chrome-extension:// origin) and local Node processes (no Origin) may
-    // connect; a web page must not be able to drive the user's tabs.
+    // (chrome-extension:// origin) and local processes (no Origin) may connect.
     const origin = request.headers.origin;
     if (typeof origin === "string" && !origin.startsWith("chrome-extension://")) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
+    }
+    if (role === "client" && token !== null) {
+      const presented = url.searchParams.get("token") ?? "";
+      const expected = Buffer.from(token, "utf8");
+      const actual = Buffer.from(presented, "utf8");
+      const valid = actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+      if (!valid) {
+        socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
     }
     const accept = crypto
       .createHash("sha1")
@@ -303,9 +454,9 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
       fragmentActive: false,
     };
     if (role === "extension") {
-      const previous = extension;
-      extension = connection;
-      previous?.socket.destroy();
+      extensions.add(connection);
+      extensionInfo.set(connection, { version: null, port: null });
+      lastActiveExtension = connection;
     } else {
       clients.add(connection);
     }
@@ -315,18 +466,15 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
     });
     socket.on("close", () => {
       if (role === "extension") {
-        if (extension === connection) {
-          extension = null;
-          extensionVersion = null;
+        extensions.delete(connection);
+        extensionInfo.delete(connection);
+        if (lastActiveExtension === connection) lastActiveExtension = null;
+        for (const [targetId, owner] of ownerByTarget) {
+          if (owner === connection) ownerByTarget.delete(targetId);
         }
-        failAllPending(extensionNotConnectedMessage());
+        failExtensionCalls(connection, extensionNotConnectedMessage());
       } else {
         clients.delete(connection);
-      }
-      for (const [callId, call] of pending) {
-        if (call.client !== connection) continue;
-        clearTimeout(call.timer);
-        pending.delete(callId);
       }
     });
     socket.on("error", () => socket.destroy());
@@ -342,10 +490,10 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
         port: boundPort,
         close: () =>
           new Promise<void>((resolveClose) => {
-            for (const call of pending.values()) clearTimeout(call.timer);
-            pending.clear();
+            for (const call of extensionCalls.values()) clearTimeout(call.timer);
+            extensionCalls.clear();
             for (const client of clients) client.socket.destroy();
-            extension?.socket.destroy();
+            for (const extension of extensions) extension.socket.destroy();
             server.close(() => resolveClose());
           }),
       });
@@ -358,9 +506,13 @@ const isEntryPoint =
 
 if (isEntryPoint) {
   const port = Number(process.env.PAPERCLIP_BROWSER_RELAY_PORT) || DEFAULT_RELAY_PORT;
-  startRelayServer(port).then(
+  const token = ensureRelayToken();
+  startRelayServer(port, { token }).then(
     (handle) => {
-      console.log("Paperclip browser relay listening on 127.0.0.1:" + handle.port);
+      console.log(
+        "Paperclip browser relay listening on 127.0.0.1:" + handle.port +
+          (token ? " (client token required)" : " (client token disabled)"),
+      );
     },
     (error) => {
       console.error(

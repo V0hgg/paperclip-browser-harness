@@ -7,7 +7,8 @@
 // signed in here. Setup is one-time: chrome://extensions > Developer mode >
 // Load unpacked > this folder.
 
-const RELAY_PORT = 9333;
+const DEFAULT_RELAY_PORT = 9333;
+let relayPort = DEFAULT_RELAY_PORT;
 const RECONNECT_DELAY_MS = 2000;
 const KEEPALIVE_MS = 20000;
 const MAX_CONSOLE = 200;
@@ -30,7 +31,7 @@ const attachedTabs = new Set();
 function diagnosticsFor(tabId) {
   let state = diagnostics.get(tabId);
   if (!state) {
-    state = { console: [], requests: [], pendingRequests: new Map(), dialog: null, lastDialog: null, autoDismiss: true };
+    state = { console: [], requests: [], pendingRequests: new Map(), lastNetworkActivityAt: 0, dialog: null, lastDialog: null, autoDismiss: true };
     diagnostics.set(tabId, state);
   }
   return state;
@@ -46,6 +47,18 @@ function trimPending(map) {
     const oldest = map.keys().next().value;
     map.delete(oldest);
   }
+}
+
+function pickHeaders(headers) {
+  const out = {};
+  if (!headers) return out;
+  let count = 0;
+  for (const key of Object.keys(headers)) {
+    if (count >= 25) break;
+    out[key] = String(headers[key]).slice(0, 500);
+    count += 1;
+  }
+  return out;
 }
 
 function previewArgs(args) {
@@ -76,34 +89,47 @@ function recordEvent(tabId, method, params) {
     trimList(state.console, MAX_CONSOLE);
   } else if (method === "Network.requestWillBeSent") {
     const request = params.request || {};
+    state.lastNetworkActivityAt = Date.now();
     state.pendingRequests.set(params.requestId, {
+      requestId: params.requestId,
       method: request.method || "GET",
       url: request.url || "",
       type: params.type || "",
       startedAt: Date.now(),
+      requestHeaders: pickHeaders(request.headers),
+      postData: typeof request.postData === "string" ? request.postData.slice(0, 2000) : "",
     });
     trimPending(state.pendingRequests);
   } else if (method === "Network.responseReceived") {
     const pending = state.pendingRequests.get(params.requestId);
     const response = params.response || {};
+    state.lastNetworkActivityAt = Date.now();
     if (pending) {
       state.pendingRequests.delete(params.requestId);
       state.requests.push({
+        requestId: params.requestId,
         at: pending.startedAt,
         method: pending.method,
         url: pending.url || response.url || "",
         status: response.status || 0,
+        statusText: response.statusText || "",
         type: params.type || pending.type,
         mimeType: response.mimeType || "",
         failed: false,
+        requestHeaders: pending.requestHeaders,
+        postData: pending.postData,
+        responseHeaders: pickHeaders(response.headers),
+        elapsedMs: Date.now() - pending.startedAt,
       });
       trimList(state.requests, MAX_NETWORK);
     }
   } else if (method === "Network.loadingFailed") {
     const pending = state.pendingRequests.get(params.requestId);
+    state.lastNetworkActivityAt = Date.now();
     if (pending) {
       state.pendingRequests.delete(params.requestId);
       state.requests.push({
+        requestId: params.requestId,
         at: pending.startedAt,
         method: pending.method,
         url: pending.url,
@@ -112,6 +138,9 @@ function recordEvent(tabId, method, params) {
         mimeType: "",
         failed: true,
         errorText: params.errorText || "failed",
+        requestHeaders: pending.requestHeaders,
+        postData: pending.postData,
+        elapsedMs: Date.now() - pending.startedAt,
       });
       trimList(state.requests, MAX_NETWORK);
     }
@@ -297,10 +326,39 @@ async function execute(method, params, sessionId) {
     const tabId = await tabIdForTarget(sessionId);
     const state = diagnosticsFor(tabId);
     const limit = Math.max(1, Math.min(Number(params.limit) || 100, MAX_NETWORK));
-    const source = params.failedOnly === true ? state.requests.filter((entry) => entry.failed) : state.requests;
-    const requests = source.slice(-limit);
+    let source = params.failedOnly === true ? state.requests.filter((entry) => entry.failed) : state.requests;
+    if (typeof params.urlContains === "string" && params.urlContains.length > 0) {
+      source = source.filter((entry) => entry.url.includes(params.urlContains));
+    }
+    const requests = source.slice(-limit).map((entry) => {
+      if (params.detail === true) return entry;
+      const slim = Object.assign({}, entry);
+      delete slim.requestHeaders;
+      delete slim.responseHeaders;
+      delete slim.postData;
+      return slim;
+    });
+    const result = {
+      requests,
+      inflight: state.pendingRequests.size,
+      lastActivityAt: state.lastNetworkActivityAt || null,
+    };
     if (params.clear === true) state.requests = [];
-    return { requests };
+    return result;
+  }
+  if (method === "Paperclip.getAllFramesText") {
+    const tabId = await tabIdForTarget(sessionId);
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId, allFrames: true },
+        func: () => (document.body ? document.body.innerText : ""),
+      });
+      return {
+        frames: (results || []).map((item) => ({ frameId: item.frameId, text: String(item.result || "") })),
+      };
+    } catch (error) {
+      return { frames: [], error: errorMessage(error) };
+    }
   }
   if (method === "Paperclip.getDialog") {
     const tabId = await tabIdForTarget(sessionId);
@@ -391,7 +449,7 @@ function connect() {
   }
   let next;
   try {
-    next = new WebSocket("ws://127.0.0.1:" + RELAY_PORT + "/extension");
+    next = new WebSocket("ws://127.0.0.1:" + relayPort + "/extension");
   } catch {
     scheduleReconnect();
     return;
@@ -400,7 +458,11 @@ function connect() {
   next.addEventListener("open", () => {
     send({
       type: "hello",
-      info: { name: "Paperclip Browser Bridge", version: chrome.runtime.getManifest().version },
+      info: {
+        name: "Paperclip Browser Bridge",
+        version: chrome.runtime.getManifest().version,
+        port: relayPort,
+      },
     });
     startKeepAlive();
   });
@@ -454,5 +516,31 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.runtime.onStartup.addListener(() => connect());
 chrome.runtime.onInstalled.addListener(() => connect());
 
-connect();
+async function loadRelayPort() {
+  try {
+    const stored = await chrome.storage.local.get("relayPort");
+    const port = Number(stored.relayPort);
+    if (Number.isInteger(port) && port > 0 && port < 65536) relayPort = port;
+  } catch {
+    // Keep the default port when storage is unavailable.
+  }
+}
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local" || !changes.relayPort) return;
+  const port = Number(changes.relayPort.newValue);
+  if (!Number.isInteger(port) || port <= 0 || port >= 65536 || port === relayPort) return;
+  relayPort = port;
+  if (socket) {
+    try {
+      socket.close();
+    } catch {
+      // Already closed.
+    }
+    socket = null;
+  }
+  connect();
+});
+
+loadRelayPort().finally(() => connect());
 
