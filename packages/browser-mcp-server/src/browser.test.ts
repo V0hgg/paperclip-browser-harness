@@ -37,7 +37,7 @@ function fakeCdp(): { cdp: CdpClient; calls: RecordedCall[] } {
         const expression = String(params.expression);
         if (expression === "document.title") return { result: { value: "Example" } } as T;
         if (expression === "location.href") return { result: { value: "https://example.test/" } } as T;
-        if (expression.startsWith("document.body")) return { result: { value: "Page text body" } } as T;
+        if (expression.includes("innerText")) return { result: { value: "Page text body" } } as T;
         return { result: { value: null } } as T;
       }
       if (method === "Accessibility.getFullAXTree") {

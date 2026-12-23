@@ -227,6 +227,75 @@ export function createToolDefinitions(options: BrowserToolOptions): BrowserToolD
         withBrowser(async (session) => formatText(await session.close(targetTab))),
     ),
     makeTool(
+      "browser_scroll",
+      "Scroll the page with the mouse wheel. direction is up, down, left or right; amount is pixels (default about 85% of the viewport). Returns the new scroll position.",
+      "write",
+      true,
+      z.object({
+        direction: z.enum(["up", "down", "left", "right"]),
+        amount: z.number().int().positive().max(20000).optional(),
+        tabId: tabId,
+      }),
+      async ({ direction, amount, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.scroll(direction, { amount, tabId: targetTab }))),
+    ),
+    makeTool(
+      "browser_history",
+      "Move through the tab history: action is back, forward or reload. Returns the resulting title and URL.",
+      "write",
+      true,
+      z.object({
+        action: z.enum(["back", "forward", "reload"]),
+        tabId: tabId,
+      }),
+      async ({ action, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.history(action, targetTab))),
+    ),
+    makeTool(
+      "browser_wait",
+      "Wait until text or a CSS selector appears on the page, or for a fixed number of milliseconds. Use after actions that trigger loading or rendering in single-page apps. Give text, selector or ms; timeoutMs defaults to 10000.",
+      "read",
+      true,
+      z.object({
+        text: z.string().min(1).optional(),
+        selector: z.string().min(1).optional(),
+        ms: z.number().int().positive().max(60000).optional(),
+        timeoutMs: z.number().int().positive().max(60000).optional(),
+        tabId: tabId,
+      }),
+      async ({ text, selector, ms, timeoutMs, tabId: targetTab }) =>
+        withBrowser(async (session) =>
+          formatText(await session.wait({ text, selector, ms, timeoutMs, tabId: targetTab })),
+        ),
+    ),
+    makeTool(
+      "browser_hover",
+      "Move the mouse over an element by snapshot ref (e1, e2, ...) to reveal menus or tooltips. Take a fresh browser_snapshot afterwards if the page changed.",
+      "write",
+      true,
+      z.object({ ref, tabId: tabId }),
+      async ({ ref: elementRef, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.hover(elementRef, targetTab))),
+    ),
+    makeTool(
+      "browser_select",
+      "Choose one or more options in a <select> element by snapshot ref. values match an option value, label or visible text. Returns the selected option values.",
+      "write",
+      true,
+      z.object({ ref, values: z.array(z.string().min(1)).min(1), tabId: tabId }),
+      async ({ ref: elementRef, values, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.select(elementRef, values, targetTab))),
+    ),
+    makeTool(
+      "browser_eval",
+      "Evaluate a JavaScript expression in the page and return its value. Use for page state checks that the snapshot does not show; prefer browser_snapshot for normal reading and clicking.",
+      "write",
+      true,
+      z.object({ expression: z.string().min(1), tabId: tabId }),
+      async ({ expression, tabId: targetTab }) =>
+        withBrowser(async (session) => formatText(await session.evaluateInPage(expression, targetTab))),
+    ),
+    makeTool(
       "desktop_screenshot",
       "Capture the macOS desktop screen as a PNG image and return it with the saved file path.",
       "read",

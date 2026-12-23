@@ -172,9 +172,8 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
   const pending = new Map<string, PendingCall>();
   let callSequence = 0;
 
-  const failPendingFor = (connection: WsConnection, message: string) => {
+  const failAllPending = (message: string) => {
     for (const [callId, call] of pending) {
-      if (call.client !== connection) continue;
       clearTimeout(call.timer);
       pending.delete(callId);
       sendJson(call.client, { id: call.originalId, error: { message } });
@@ -269,6 +268,15 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
       socket.destroy();
       return;
     }
+    // Browser pages always send an Origin header. Only the Chrome extension
+    // (chrome-extension:// origin) and local Node processes (no Origin) may
+    // connect; a web page must not be able to drive the user's tabs.
+    const origin = request.headers.origin;
+    if (typeof origin === "string" && !origin.startsWith("chrome-extension://")) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     const accept = crypto
       .createHash("sha1")
       .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
@@ -300,7 +308,7 @@ export function startRelayServer(port: number = DEFAULT_RELAY_PORT): Promise<Rel
     socket.on("close", () => {
       if (role === "extension") {
         if (extension === connection) extension = null;
-        failPendingFor(connection, extensionNotConnectedMessage());
+        failAllPending(extensionNotConnectedMessage());
       } else {
         clients.delete(connection);
       }

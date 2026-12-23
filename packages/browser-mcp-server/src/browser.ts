@@ -52,6 +52,34 @@ const KEY_STROKES: Record<string, KeyStroke> = {
 
 const ALLOWED_URL = /^(https?:\/\/|about:blank)/i;
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+}
+
+// Page text includes same-origin iframes: embedded apps render their content
+// in a child document that the top document's innerText does not contain.
+const PAGE_TEXT_EXPRESSION =
+  "(() => {" +
+  " const parts = [document.body ? document.body.innerText : ''];" +
+  " for (const frame of document.querySelectorAll('iframe, frame')) {" +
+  "  try { const doc = frame.contentDocument; if (doc && doc.body) parts.push(doc.body.innerText); } catch (error) {}" +
+  " }" +
+  " return parts.join('\\n');" +
+  "})()";
+
+const SELECT_FUNCTION = [
+  "function (values) {",
+  "  if (!(this instanceof HTMLSelectElement)) return { error: 'browser_select needs a <select> element; this ref is not one.' };",
+  "  const wanted = values.map(String);",
+  "  for (const option of this.options) {",
+  "    if (wanted.includes(option.value) || wanted.includes(option.label) || wanted.includes(option.text.trim())) option.selected = true;",
+  "  }",
+  "  this.dispatchEvent(new Event('input', { bubbles: true }));",
+  "  this.dispatchEvent(new Event('change', { bubbles: true }));",
+  "  return { selected: Array.from(this.selectedOptions).map((option) => option.value) };",
+  "}",
+].join("\n");
+
 export function normalizeUrl(input: string): string {
   const trimmed = input.trim();
   if (!ALLOWED_URL.test(trimmed)) {
@@ -189,7 +217,22 @@ export class BrowserSession {
     if (result.errorText) {
       throw new Error("Chrome could not open " + url + ": " + result.errorText);
     }
-    await loaded;
+    await Promise.race([loaded, this.waitForDocumentComplete(sessionId, this.config.actionTimeoutMs)]);
+  }
+
+  /**
+   * Resolves once document.readyState is "complete". Chrome skips the load
+   * event for same-document navigations such as #hash changes, so the bridge
+   * also polls the document instead of relying on Page.loadEventFired alone.
+   */
+  private async waitForDocumentComplete(sessionId: string, timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const state = await this.evaluate<string>(sessionId, "document.readyState");
+      if (state === "complete") return;
+      if (Date.now() >= deadline) return;
+      await delay(150);
+    }
   }
 
   async open(
@@ -245,7 +288,7 @@ export class BrowserSession {
     const targetId = await this.resolveTargetId(tabId);
     this.writeCurrentTargetId(targetId);
     const sessionId = await this.attach(targetId);
-    const text = (await this.evaluate<string>(sessionId, "document.body ? document.body.innerText : ''")) ?? "";
+    const text = (await this.evaluate<string>(sessionId, PAGE_TEXT_EXPRESSION)) ?? "";
     const truncated = text.length > maxChars;
     const info = await this.pageInfo(sessionId);
     return {
@@ -290,25 +333,31 @@ export class BrowserSession {
   }
 
   private async clickBackendNode(sessionId: string, backendNodeId: number): Promise<void> {
+    const point = await this.locateElement(sessionId, backendNodeId);
+    await this.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y }, sessionId);
+    await this.cdp.send(
+      "Input.dispatchMouseEvent",
+      { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 },
+      sessionId,
+    );
+    await this.cdp.send(
+      "Input.dispatchMouseEvent",
+      { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 },
+      sessionId,
+    );
+  }
+
+  private async locateElement(sessionId: string, backendNodeId: number): Promise<{ x: number; y: number }> {
     await this.cdp.send("DOM.enable", {}, sessionId).catch(() => undefined);
     await this.cdp
       .send("DOM.scrollIntoViewIfNeeded", { backendNodeId }, sessionId)
       .catch(() => undefined);
     const box = await this.cdp.send<BoxModel>("DOM.getBoxModel", { backendNodeId }, sessionId);
     const quad = box.model.content;
-    const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4;
-    const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
-    await this.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sessionId);
-    await this.cdp.send(
-      "Input.dispatchMouseEvent",
-      { type: "mousePressed", x, y, button: "left", clickCount: 1 },
-      sessionId,
-    );
-    await this.cdp.send(
-      "Input.dispatchMouseEvent",
-      { type: "mouseReleased", x, y, button: "left", clickCount: 1 },
-      sessionId,
-    );
+    return {
+      x: (quad[0] + quad[2] + quad[4] + quad[6]) / 4,
+      y: (quad[1] + quad[3] + quad[5] + quad[7]) / 4,
+    };
   }
 
   async click(
@@ -377,6 +426,214 @@ export class BrowserSession {
     const sessionId = await this.attach(targetId);
     await this.pressKeyOn(sessionId, key);
     return { targetId, key };
+  }
+
+  private async viewportSize(sessionId: string): Promise<{ width: number; height: number }> {
+    try {
+      const metrics = await this.cdp.send<{
+        cssLayoutViewport?: { clientWidth: number; clientHeight: number };
+        layoutViewport?: { clientWidth: number; clientHeight: number };
+      }>("Page.getLayoutMetrics", {}, sessionId);
+      const viewport = metrics.cssLayoutViewport ?? metrics.layoutViewport;
+      if (viewport && viewport.clientWidth > 0 && viewport.clientHeight > 0) {
+        return { width: viewport.clientWidth, height: viewport.clientHeight };
+      }
+    } catch {
+      // Fall through to a common desktop viewport.
+    }
+    return { width: 1280, height: 800 };
+  }
+
+  /** Scrolls with a real mouse wheel event so nested scroll areas respond too. */
+  async scroll(
+    direction: "up" | "down" | "left" | "right",
+    options: { amount?: number; tabId?: string } = {},
+  ): Promise<{
+    targetId: string;
+    direction: string;
+    amount: number;
+    scroll: { x: number; y: number };
+    title: string;
+    url: string;
+  }> {
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const viewport = await this.viewportSize(sessionId);
+    const vertical = direction === "up" || direction === "down";
+    const amount = options.amount ?? Math.round((vertical ? viewport.height : viewport.width) * 0.85);
+    const deltaY = direction === "down" ? amount : direction === "up" ? -amount : 0;
+    const deltaX = direction === "right" ? amount : direction === "left" ? -amount : 0;
+    await this.cdp.send(
+      "Input.dispatchMouseEvent",
+      { type: "mouseWheel", x: viewport.width / 2, y: viewport.height / 2, deltaX, deltaY },
+      sessionId,
+    );
+    await delay(250);
+    const position =
+      (await this.evaluate<{ x: number; y: number }>(
+        sessionId,
+        "({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) })",
+      )) ?? { x: 0, y: 0 };
+    const info = await this.pageInfo(sessionId);
+    return { targetId, direction, amount, scroll: position, ...info };
+  }
+
+  async history(
+    action: "back" | "forward" | "reload",
+    tabId?: string,
+  ): Promise<{ targetId: string; action: string; title: string; url: string }> {
+    const targetId = await this.resolveTargetId(tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const before = await this.evaluate<string>(sessionId, "location.href");
+    if (action === "reload") {
+      await this.cdp.send("Page.reload", {}, sessionId);
+      await delay(300);
+    } else {
+      const history = await this.cdp.send<{
+        currentIndex: number;
+        entries: Array<{ id: number }>;
+      }>("Page.getNavigationHistory", {}, sessionId);
+      const entry = history.entries?.[history.currentIndex + (action === "back" ? -1 : 1)];
+      if (!entry) throw new Error("This tab has no " + action + " history entry.");
+      await this.cdp.send("Page.navigateToHistoryEntry", { entryId: entry.id }, sessionId);
+    }
+    const deadline = Date.now() + this.config.actionTimeoutMs;
+    for (;;) {
+      const state = await this.evaluate<string>(sessionId, "document.readyState");
+      const href = await this.evaluate<string>(sessionId, "location.href");
+      if (state === "complete" && (action === "reload" || href !== before)) break;
+      if (Date.now() >= deadline) break;
+      await delay(150);
+    }
+    const info = await this.pageInfo(sessionId);
+    return { targetId, action, ...info };
+  }
+
+  /**
+   * Waits for text or a CSS selector to appear, or for a fixed delay. Useful
+   * for single-page apps where content renders after the load event.
+   */
+  async wait(options: {
+    text?: string;
+    selector?: string;
+    ms?: number;
+    timeoutMs?: number;
+    tabId?: string;
+  }): Promise<{ targetId: string; waitedMs: number; title: string; url: string }> {
+    const targetId = await this.resolveTargetId(options.tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const started = Date.now();
+    if (options.ms && !options.text && !options.selector) {
+      await delay(Math.min(options.ms, 60_000));
+      const info = await this.pageInfo(sessionId);
+      return { targetId, waitedMs: Date.now() - started, ...info };
+    }
+    const timeoutMs = Math.min(options.timeoutMs ?? 10_000, 60_000);
+    const expression = options.selector
+      ? "Boolean(document.querySelector(" + JSON.stringify(options.selector) + "))"
+      : "(() => { const text = " +
+        JSON.stringify(options.text ?? "") +
+        "; const parts = [document.body ? document.body.innerText : ''];" +
+        " for (const frame of document.querySelectorAll('iframe, frame')) {" +
+        "  try { const doc = frame.contentDocument; if (doc && doc.body) parts.push(doc.body.innerText); } catch (error) {}" +
+        " }" +
+        " return parts.join('\\n').includes(text); })()";
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const found = await this.evaluate<boolean>(sessionId, expression);
+      if (found === true) {
+        const info = await this.pageInfo(sessionId);
+        return { targetId, waitedMs: Date.now() - started, ...info };
+      }
+      if (Date.now() >= deadline) {
+        const info = await this.pageInfo(sessionId);
+        throw new Error(
+          "Timed out after " +
+            timeoutMs +
+            " ms waiting for " +
+            (options.selector
+              ? "selector " + options.selector
+              : 'text "' + (options.text ?? "") + '"') +
+            " on " +
+            info.url,
+        );
+      }
+      await delay(200);
+    }
+  }
+
+  async hover(ref: string, tabId?: string): Promise<{ targetId: string; ref: string; title: string; url: string }> {
+    const targetId = await this.resolveTargetId(tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const backendNodeId = await this.resolveRef(targetId, ref);
+    const point = await this.locateElement(sessionId, backendNodeId);
+    await this.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y }, sessionId);
+    const info = await this.pageInfo(sessionId);
+    return { targetId, ref, ...info };
+  }
+
+  async select(
+    ref: string,
+    values: string[],
+    tabId?: string,
+  ): Promise<{ targetId: string; ref: string; selected: string[]; title: string; url: string }> {
+    const targetId = await this.resolveTargetId(tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const backendNodeId = await this.resolveRef(targetId, ref);
+    await this.cdp.send("DOM.enable", {}, sessionId).catch(() => undefined);
+    const resolved = await this.cdp.send<{ object?: { objectId?: string } }>(
+      "DOM.resolveNode",
+      { backendNodeId },
+      sessionId,
+    );
+    const objectId = resolved.object?.objectId;
+    if (!objectId) {
+      throw new Error("Could not resolve " + ref + " to a page element. Take a fresh browser_snapshot.");
+    }
+    const outcome = await this.cdp.send<{
+      result?: { value?: { selected?: string[]; error?: string } };
+      exceptionDetails?: { text?: string };
+    }>(
+      "Runtime.callFunctionOn",
+      { objectId, functionDeclaration: SELECT_FUNCTION, arguments: [{ value: values }], returnByValue: true },
+      sessionId,
+    );
+    if (outcome.exceptionDetails) {
+      throw new Error("browser_select failed: " + (outcome.exceptionDetails.text ?? "script error"));
+    }
+    const value = outcome.result?.value;
+    if (!value || value.error) {
+      throw new Error(value?.error ?? "browser_select failed: the element is not a <select>.");
+    }
+    const info = await this.pageInfo(sessionId);
+    return { targetId, ref, selected: value.selected ?? [], ...info };
+  }
+
+  /** Evaluates JavaScript in the page and returns its value. */
+  async evaluateInPage(expression: string, tabId?: string): Promise<{ targetId: string; value: unknown }> {
+    const targetId = await this.resolveTargetId(tabId);
+    this.writeCurrentTargetId(targetId);
+    const sessionId = await this.attach(targetId);
+    const outcome = await this.cdp.send<{
+      result?: { value?: unknown; description?: string };
+      exceptionDetails?: { text?: string; exception?: { description?: string } };
+    }>(
+      "Runtime.evaluate",
+      { expression, returnByValue: true, awaitPromise: true },
+      sessionId,
+    );
+    if (outcome.exceptionDetails) {
+      throw new Error(
+        "Page JavaScript error: " +
+          (outcome.exceptionDetails.exception?.description ?? outcome.exceptionDetails.text ?? "unknown error"),
+      );
+    }
+    return { targetId, value: outcome.result?.value ?? outcome.result?.description ?? null };
   }
 
   async close(tabId?: string): Promise<{ targetId: string; closed: boolean }> {

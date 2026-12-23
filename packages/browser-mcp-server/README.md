@@ -18,6 +18,12 @@ it and the agent never receives raw browser credentials or Chrome debug ports.
 | `browser_type` | Write | Type text, optionally focusing a ref and pressing Enter. |
 | `browser_key` | Write | Press enter, tab, escape, arrows, space and similar keys. |
 | `browser_close` | Destructive | Close a tab. |
+| `browser_scroll` | Write | Scroll up, down, left or right with the mouse wheel. |
+| `browser_history` | Write | Go back, forward or reload the tab. |
+| `browser_wait` | Read | Wait for text, a CSS selector or a fixed delay (single-page apps). |
+| `browser_hover` | Write | Move the mouse over an element ref to reveal menus or tooltips. |
+| `browser_select` | Write | Choose options in a <select> element by ref and value or label. |
+| `browser_eval` | Write | Evaluate a JavaScript expression in the page and return its value. |
 | `desktop_screenshot` | Read | macOS screen capture. |
 | `desktop_click`, `desktop_type`, `desktop_key` | Write | macOS synthetic input. |
 
@@ -50,6 +56,10 @@ extension and the bridge. The extension connects as a WebSocket client to
 `GET /status` reports whether the extension is connected. The relay listens on
 loopback only. When the extension is not connected the tool error names the
 folder to load.
+
+The relay refuses WebSocket upgrades that carry a web page Origin header, so a
+website open in any browser cannot connect to it. Only the Chrome extension
+origin and local processes without an Origin header are accepted.
 
 Chrome shows its "started debugging this browser" bar on a tab the agent
 touches. DevTools on the same tab blocks the extension, so close DevTools for
