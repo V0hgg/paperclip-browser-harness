@@ -12,8 +12,8 @@ importers:
   .:
     dependencies:
       '@daytonaio/sdk':
-        specifier: 0.242.0
-        version: 0.242.0
+        specifier: 0.244.0
+        version: 0.244.0
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -31,8 +31,8 @@ packages:
     resolution: {integrity: sha512-W8qHobioYECJiH7Z6VvkFhkvpFKvN0Uup4MMYvSdWypZvHyd2bmeRwjpI/UWPHOUbYgU6RzoW39pr5YTkloj5Q==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-s3@3.1194.0':
-    resolution: {integrity: sha512-scABXLy7luUoFY8c7hDxul38lhfheavePbECFINiLfPQENA22aThyR8dAE5KL6P+p6XrlsO1Tu4uWRCuWsgY/Q==}
+  '@aws-sdk/client-s3@3.1197.0':
+    resolution: {integrity: sha512-xnWa0OaopKKAbVJ/d8sMuFCbMNhnqq5+IHnDBtUhwLFPg/vc/oFX/ubaVeAyYynQfqwQ24L/Rh+bQzBe96/5Rw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/core@3.982.2':
@@ -71,12 +71,12 @@ packages:
     resolution: {integrity: sha512-bZLZZxkuDh0hmBQPKl+1PQTCMV+FhAo7zKt3VNQ1aJuKb6NN5kZUJMVK/LQgo9KEtBbRj7b4ISky3PGqPcd6bA==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/lib-storage@3.1194.0':
-    resolution: {integrity: sha512-1bnNRBm6vTDyamGIK+OO0rDW5TF1BI0QTAYS6jzCzc76SqL7V3XNQOEjdtHdiYXKZhS9vAcquWr9KbjFrtJNHw==}
+  '@aws-sdk/lib-storage@3.1197.0':
+    resolution: {integrity: sha512-UakxX8n/u2ohTUJv5yZZnZ2b5XzYu89Lvw/XWj4pXWD9YEjPRzU+AJrX4oDyB8Nndzf+7+rqXMTTTxG8G4rtkQ==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/middleware-sdk-s3@3.972.98':
-    resolution: {integrity: sha512-EQoNB4sJF5Wst/fPVLP3yct/p/DjpAi2VuqiNTT++XaXT+B1qRRnmx8xHvqaE7pWNnMe/mOnsVCxBhnBevJlZA==}
+  '@aws-sdk/middleware-sdk-s3@3.972.99':
+    resolution: {integrity: sha512-xUIjA9OzL89D75dYI+Qz/Ctuc1Afw/Kyuev7YY1u9MFe4rdM+rBMGecSVZnSmSgwWDcmypAj2rn5gKy45tcxqg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/nested-clients@3.998.10':
@@ -87,8 +87,8 @@ packages:
     resolution: {integrity: sha512-Qsy2NibCVCoacZk3thQzWJ9OIsec64cCRhH+6vO/ugqty71Km/w+vnqX4dcJzj6ExaTmE4C1t6qei8Xg6I0W7w==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/token-providers@3.1194.0':
-    resolution: {integrity: sha512-Ic9ioN5UamzY7EfT8tK5RnVfKYFDcYcE0ttMZ6Y9CqYOKZGA+993d+8J34tVEEfqK2Ag7uFpkfTnlYp8UnsGmQ==}
+  '@aws-sdk/token-providers@3.1197.0':
+    resolution: {integrity: sha512-EpY4tCwWVPuP5f+w25TsKDt6UvewB/1PBbhb3KJp2+euNXkbW6OvcpBvwZfO5KYJnp5nYX4yc7u6oMCg+LsoZA==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/types@3.975.2':
@@ -103,17 +103,17 @@ packages:
     resolution: {integrity: sha512-sl4Bm6yiMNYrZKkqqDFWN0UfnWhlS8ivKxrYl+6t0gCLrqr8y3B2IqZZbFRkfaVVp7C/baApyh71P+LeE1A2sQ==}
     engines: {node: '>=18.0.0'}
 
-  '@daytona/analytics-api-client@0.242.0':
-    resolution: {integrity: sha512-1Iq6Ct1bGZL1sun13z1DmXrGU/DKqUFCrKwAX8rpSdHcSsY4dQJOXJWghzk79ThdrSWIxQmyohwyFoMHP7puEg==}
+  '@daytona/analytics-api-client@0.244.0':
+    resolution: {integrity: sha512-8aUqZc+lRU6J4uRzTYBXD25QBMCpnBvxs/XA4LtiA2guo4srUedC5b/4+5mtwp/fDkwM6e5KzHF9xpUYxpheFA==}
 
-  '@daytona/api-client@0.242.0':
-    resolution: {integrity: sha512-WA7zajV8KSC2lLxUuFzTXCwQZpHS5qQwfMaHiz4Bc1buH6VPiY74lduwmuDGQAv5jkUSA+xR1m2aKGpjPRqAoA==}
+  '@daytona/api-client@0.244.0':
+    resolution: {integrity: sha512-7RT+67IY8Mw11B2Lo9EO6VzVACMo+3Fbsx37gQFTweLt5e3J2E5+F/ry03ezZLdgVBXi2Cnl0vT2RxTYgmqpAA==}
 
-  '@daytona/toolbox-api-client@0.242.0':
-    resolution: {integrity: sha512-qaP2R7ERXqACBUXJryE6B6rfl3PD4zbIr6nzAjhLiYY4p/i2xarHZl4aOSRLXJWYHr5oyFJI33wvutt8CUtulg==}
+  '@daytona/toolbox-api-client@0.244.0':
+    resolution: {integrity: sha512-GgIFrJSVVbcGh+VtkY64oBynAv9FuYyT62N0+zJGIBaAJSXxnWILE0AegTWoK+sD554Q3yfcOIwrVaspuKzRaQ==}
 
-  '@daytonaio/sdk@0.242.0':
-    resolution: {integrity: sha512-YZqZCe3xsCwLW22P4WLsvE9AVO/QZ1nypLVol78sVgMZBkHgHDASdIJ9VyxT1OXeguHlxEbU217De3OoTLmhIA==}
+  '@daytonaio/sdk@0.244.0':
+    resolution: {integrity: sha512-Elm45+mAuhyLAIiLzDARlHNyR95K1usRM7i4vEGLGrO698Y26odNDvac03Fe3jZIH1oLq8XGj2ZtJ2kaLwEulQ==}
 
   '@emnapi/core@2.0.0-beta.2':
     resolution: {integrity: sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A==}
@@ -665,8 +665,8 @@ packages:
   asynckit@0.4.0:
     resolution: {integrity: sha512-Oei9OH4tRh0YqU3GxhX79dM/mwVgvbZJaSNaRk+bshkj0S5cfHcgYakreBjrHwatXKbz+IoIdYLxrKim2MjW0Q==}
 
-  axios@1.22.0:
-    resolution: {integrity: sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==}
+  axios@1.23.0:
+    resolution: {integrity: sha512-S/cGPf+AbgUwF3JU0/oGMEcYCKIcO7srHhHN+Y72g1cP/3pk/S0a7jF8plEXjc+d4QxmTshmK3m7tvSYnEYuCQ==}
 
   base64-js@1.5.1:
     resolution: {integrity: sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==}
@@ -1221,12 +1221,12 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
-  '@aws-sdk/client-s3@3.1194.0':
+  '@aws-sdk/client-s3@3.1197.0':
     dependencies:
       '@aws-sdk/checksums': 3.1003.0
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/credential-provider-node': 3.973.2
-      '@aws-sdk/middleware-sdk-s3': 3.972.98
+      '@aws-sdk/middleware-sdk-s3': 3.972.99
       '@aws-sdk/signature-v4-multi-region': 3.996.53
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.43.3
@@ -1316,7 +1316,7 @@ snapshots:
     dependencies:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/nested-clients': 3.998.10
-      '@aws-sdk/token-providers': 3.1194.0
+      '@aws-sdk/token-providers': 3.1197.0
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.43.3
       '@smithy/types': 4.21.0
@@ -1331,9 +1331,9 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
-  '@aws-sdk/lib-storage@3.1194.0':
+  '@aws-sdk/lib-storage@3.1197.0':
     dependencies:
-      '@aws-sdk/client-s3': 3.1194.0
+      '@aws-sdk/client-s3': 3.1197.0
       '@smithy/core': 3.43.3
       '@smithy/types': 4.21.0
       buffer: 5.6.0
@@ -1341,7 +1341,7 @@ snapshots:
       stream-browserify: 3.0.0
       tslib: 2.9.1
 
-  '@aws-sdk/middleware-sdk-s3@3.972.98':
+  '@aws-sdk/middleware-sdk-s3@3.972.99':
     dependencies:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/signature-v4-multi-region': 3.996.53
@@ -1368,7 +1368,7 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
-  '@aws-sdk/token-providers@3.1194.0':
+  '@aws-sdk/token-providers@3.1197.0':
     dependencies:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/nested-clients': 3.998.10
@@ -1389,34 +1389,34 @@ snapshots:
 
   '@aws/lambda-invoke-store@0.3.0': {}
 
-  '@daytona/analytics-api-client@0.242.0':
+  '@daytona/analytics-api-client@0.244.0':
     dependencies:
-      axios: 1.22.0
+      axios: 1.23.0
     transitivePeerDependencies:
       - debug
       - supports-color
 
-  '@daytona/api-client@0.242.0':
+  '@daytona/api-client@0.244.0':
     dependencies:
-      axios: 1.22.0
+      axios: 1.23.0
     transitivePeerDependencies:
       - debug
       - supports-color
 
-  '@daytona/toolbox-api-client@0.242.0':
+  '@daytona/toolbox-api-client@0.244.0':
     dependencies:
-      axios: 1.22.0
+      axios: 1.23.0
     transitivePeerDependencies:
       - debug
       - supports-color
 
-  '@daytonaio/sdk@0.242.0':
+  '@daytonaio/sdk@0.244.0':
     dependencies:
-      '@aws-sdk/client-s3': 3.1194.0
-      '@aws-sdk/lib-storage': 3.1194.0
-      '@daytona/analytics-api-client': 0.242.0
-      '@daytona/api-client': 0.242.0
-      '@daytona/toolbox-api-client': 0.242.0
+      '@aws-sdk/client-s3': 3.1197.0
+      '@aws-sdk/lib-storage': 3.1197.0
+      '@daytona/analytics-api-client': 0.244.0
+      '@daytona/api-client': 0.244.0
+      '@daytona/toolbox-api-client': 0.244.0
       '@iarna/toml': 2.2.5
       '@opentelemetry/api': 1.10.0
       '@opentelemetry/exporter-trace-otlp-http': 0.302.0(@opentelemetry/api@1.10.0)
@@ -1426,7 +1426,7 @@ snapshots:
       '@opentelemetry/sdk-node': 0.302.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/sdk-trace': 3.2.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/semantic-conventions': 1.45.0
-      axios: 1.22.0
+      axios: 1.23.0
       busboy: 1.6.0
       expand-tilde: 2.0.2
       form-data: 4.0.7
@@ -1936,7 +1936,7 @@ snapshots:
 
   asynckit@0.4.0: {}
 
-  axios@1.22.0:
+  axios@1.23.0:
     dependencies:
       follow-redirects: 1.16.3
       form-data: 4.0.7
